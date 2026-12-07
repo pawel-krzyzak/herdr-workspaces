@@ -32,7 +32,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, run, props, window, shared, setShared, updates, layout, openOverlay, appHome, home, checking, nextCommand } from "herdr";
-import * as fs from "fs/promises";
+import { fs } from "./posix.js";
 import { ROWS, FOOTER, footerRows, footerPx, footerWant, keepDivider } from "./footer.js";
 import { updateDot } from "./updatefacts.js";
 

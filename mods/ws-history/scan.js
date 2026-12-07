@@ -172,8 +172,32 @@ function claudeRow(file, st, id, old) {
     };
   } finally { fs.closeSync(fd); }
 }
+// Every Claude folder: ~/.claude (or CLAUDE_CONFIG_DIR), then each account's in ~/.herdr/accounts.json (a
+// folder of its own, `dir`, or ~/.herdr/accounts/claude/<id>), each projects folder once (an account
+// made by Settings > Accounts links ~/.claude's). A conversation found in an account's own folder
+// carries `account` (its id), so Resume starts it there (histfacts.js resumeArgv()).
+function claudeRoots() {
+  const roots = [{ dir: process.env.CLAUDE_CONFIG_DIR || path.join(HOME, ".claude"), account: null }];
+  let store = null;
+  try { store = JSON.parse(fs.readFileSync(path.join(HOME, ".herdr", "accounts.json"), "utf8")); } catch { /* none */ }
+  for (const a of Array.isArray(store?.claude?.accounts) ? store.claude.accounts : []) {
+    if (typeof a?.id !== "string" || !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(a.id) || a.id === "main") continue;
+    const own = typeof a.dir === "string" && /^(\/|~\/)/.test(a.dir) ? a.dir.replace(/^~(?=\/)/, HOME) : null;
+    roots.push({ dir: own ?? path.join(HOME, ".herdr", "accounts", "claude", a.id), account: a.id });
+  }
+  const seen = new Set();
+  return roots.map((r) => ({ ...r, projects: path.join(r.dir, "projects") })).filter((r) => {
+    let real;
+    try { real = fs.realpathSync(r.projects); } catch { return false; }
+    if (seen.has(real)) return false;
+    seen.add(real);
+    return true;
+  });
+}
 function scanClaude(out) {
-  const root = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(HOME, ".claude"), "projects");
+  for (const r of claudeRoots()) scanClaudeIn(r.projects, r.account, r.dir, out);
+}
+function scanClaudeIn(root, account, claudeDir, out) {
   for (const d of readdir(root)) {
     if (!d.isDirectory()) continue;
     const entries = readdir(path.join(root, d.name));
@@ -188,7 +212,7 @@ function scanClaude(out) {
       if (!row || (row.headless && !flag("--headless"))) continue;
       // Its hc run calls, kept once in the cache beside the compactions (link() reads them).
       row.calls = kept[file]?.k?.calls ?? [];
-      out.push(row);
+      out.push(account ? { ...row, account, claudeDir } : row);
       if (folders.has(id)) claudeSubs(path.join(root, d.name, id, "subagents"), row, out);
     }
   }

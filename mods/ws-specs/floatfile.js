@@ -5,7 +5,7 @@
 // Copied as is into every mod that opens a floating file (ws-switcher now), with floatfacts.js
 // beside it; the sync script checks the copies are the same.
 import { shared, openOverlay, notify, readTextFile, writeTextFile, home, appHome, settings } from "herdr";
-import * as fs from "fs/promises";
+import { fs } from "./posix.js";
 import { FLOATING, windowFor, floatKey, editLine, madeLine, floatSize, estimateWindow, tildePath } from "./floatfacts.js";
 
 // The app window's drawable area in px at zoom 1 (Herdr's viewport_size() is window px), or null where

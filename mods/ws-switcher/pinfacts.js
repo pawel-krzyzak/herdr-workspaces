@@ -70,28 +70,40 @@ export function withAccount(argv, id) {
 // --- what Settings > Accounts has ---
 
 // The accounts an agent has, from the store as read (~/.herdr/accounts.json, any shape or null) and
-// the account folders found on disk (["2"], or null when they couldn't be read): { ids, default, names }.
+// the account folders found on disk (["2"], or null when they couldn't be read): { ids, default, names, dirs }.
 // The store's rule (accounts/facts.js normalize): main first, then the stored ones, then folders.
+// dirs: the accounts that are a folder of their own (`dir`, Claude and Codex), id -> the dir as stored.
 export function accountsOf(store, agent, folders = null) {
   const s = store && typeof store === "object" ? store[agent] : null;
-  const ids = [MAIN], names = {};
+  const ids = [MAIN], names = {}, dirs = {};
   for (const a of Array.isArray(s?.accounts) ? s.accounts : []) {
     const id = String(a?.id ?? "");
     if (!validAccountId(id)) continue;
     if (!ids.includes(id)) ids.push(id);
     if (typeof a?.name === "string" && a.name.trim()) names[id] = a.name.trim().slice(0, 60);
+    if (id !== MAIN && (agent === "claude" || agent === "codex") && typeof a?.dir === "string" && /^(\/|~\/)/.test(a.dir)) dirs[id] = a.dir;
   }
   for (const id of folders ?? []) if (validAccountId(id) && !ids.includes(id)) ids.push(id);
   const def = String(s?.default ?? MAIN);
-  return { ids, default: ids.includes(def) ? def : MAIN, names };
+  return { ids, default: ids.includes(def) ? def : MAIN, names, dirs };
+}
+
+// A workspace's own account for an agent (its workspace.jsonc's "accounts": { "claude": "<id>" },
+// as defs.js keeps it in a workspace's `accounts`), or "". The launcher starts there on it when the
+// start names none; a preset's or an automation's own account still wins (accounts/facts.js chooseAccount).
+export function workspaceAccount(def, agent) {
+  const v = def?.accounts && typeof def.accounts === "object" ? def.accounts[agent] : null;
+  const id = typeof v === "string" ? v.trim() : "";
+  return id && id !== "default" && validAccountId(id) ? id : "";
 }
 
 // What an account is called (accounts/facts.js label): its name, else its email, else
 // "Claude account 2" (main: "Claude").
-export function accountLabel(agent, id, { name = null, email = null } = {}) {
+export function accountLabel(agent, id, { name = null, email = null, dir = null } = {}) {
   if (name) return name;
   if (email) return email;
   const title = TITLES[agent] ?? agent;
+  if (dir && id !== MAIN) return `${title} (${base(dir)})`;
   return id === MAIN ? title : `${title} account ${id}`;
 }
 
@@ -130,18 +142,21 @@ export function showAccounts(listed, current) {
 
 // { go: true, account } or { go: false, why, account, label, note, confirm }.
 //   agent: "claude" | "codex" | "agy" (anything else: go, nothing to look at).
-//   pinned: the automation's account, else its preset's ("" or null: the agent's default).
+//   pinned: the automation's account, else its preset's ("" or null: the workspace's, else the agent's default).
+//   workspace: the workspace's own account (workspaceAccount(); counts when it's one the store has).
 //   store: ~/.herdr/accounts.json as read (null: none). folders: the ids found in
 //   ~/.herdr/accounts/<agent>/ (null: not read). cache: ~/.herdr/cache/accounts.json as read (null: none).
 //   launcher: whether the run goes through herdr-ws-agent (only it can start on an account; without it, nothing
 //   pinned, the agent runs on its own sign-in, which isn't looked at here).
+//   there: for an account that is a folder of its own (`dir`), whether that folder is there (id -> true/false;
+//   missing or null: not looked), in place of the ~/.herdr/accounts folders.
 //   codex: { authFile, keyring } for Codex's account home (null: not looked yet). Codex's cache says signed out
 //   also when its app-server only didn't answer, so it's held on it only when the home has no auth.json and its
 //   config doesn't keep the login in the keyring; before that look, confirm asks for it.
 // why: "missing" (the pinned account isn't one any more, or isn't an id), "signed_out" (the cache or the
 // folder says so), "no_launcher" (an account is pinned but the run can't start on it). confirm: the
 // verdict rests on the cache alone, so it's worth one fresh look (herdr-ws-account list <agent>) first.
-export function preflight({ agent, pinned = "", store = null, folders = null, cache = null, launcher = true, codex = null } = {}) {
+export function preflight({ agent, pinned = "", store = null, folders = null, cache = null, launcher = true, codex = null, there = null, workspace = "" } = {}) {
   const ag = accountAgent(agent);
   if (!ag) return { go: true, account: null };
   const want = accountValue(pinned);
@@ -152,13 +167,17 @@ export function preflight({ agent, pinned = "", store = null, folders = null, ca
   // No accounts file and nothing pinned: the agent's own sign-in, as the launcher does (nothing to tell).
   if (!store && !want) return { go: true, account: null };
   const acc = accountsOf(store, ag, folders);
-  const id = want || acc.default;
+  const wsId = accountValue(workspace);
+  const id = want || (wsId && acc.ids.includes(wsId) ? wsId : acc.default);
   const c = cache && typeof cache === "object" && cache[`${ag}:${id}`] && typeof cache[`${ag}:${id}`] === "object" ? cache[`${ag}:${id}`] : {};
-  const label = accountLabel(ag, id, { name: acc.names[id] ?? null, email: typeof c.email === "string" ? c.email : null });
+  const label = accountLabel(ag, id, { name: acc.names[id] ?? null, email: typeof c.email === "string" ? c.email : null, dir: acc.dirs[id] ?? null });
   if (want && !acc.ids.includes(want)) return stop("missing", want, label, `${label} isn't in Settings > Accounts any more. Add it again, or pick another account for it.`);
   if (want && !launcher) return stop("no_launcher", want, label, `It names ${label}, which only herdr-ws-agent can start on: its agent doesn't start through it here.`);
   // A second account's folder that isn't there: signed out (herdr-ws-account's own rule).
-  if (id !== MAIN && Array.isArray(folders) && !folders.includes(id)) return stop("signed_out", id, label, `${label} is signed out. Sign in again in Settings > Accounts.`);
+  // A folder of its own: its own folder's there or not (nothing under ~/.herdr/accounts to go by).
+  if (acc.dirs[id]) {
+    if (there?.[id] === false) return stop("signed_out", id, label, `${label}'s folder (${acc.dirs[id]}) isn't there. Put it back, or pick another account.`);
+  } else if (id !== MAIN && Array.isArray(folders) && !folders.includes(id)) return stop("signed_out", id, label, `${label} is signed out. Sign in again in Settings > Accounts.`);
   if (c.signedIn === false) {
     const out = stop("signed_out", id, label, `${label} is signed out. Sign in again in Settings > Accounts.`, true);
     if (ag !== "codex" || !codex) return out;

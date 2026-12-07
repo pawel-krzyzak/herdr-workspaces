@@ -23,18 +23,24 @@
 // is shown, never faster than USAGE_AGE for usage. Nothing here waits in render: every call runs
 // in cx.spawn. The rules (what a row says, the menu, the asks) are in accountfacts.js.
 //
-// Popups, the inline rename and the inline asks use the window's `picking` ("wsx-acc-…"), so
-// Escape, a section change and another popup close them as they close the font lists.
+// "Add account ▾" also offers an existing Claude or Codex folder (a setup kept elsewhere, used as it
+// is: herdr-ws-account existing): a form at the top of the card takes its path (Browse… opens the
+// system's folder picker; in Herdr's WSL mode its Windows path becomes the distro's through
+// `wslpath -u`) and an optional name; Add shows the CLI's refusal under it, else the row comes in and
+// its sign-in and usage are read as any account's.
+//
+// Popups, the inline rename, the existing-folder form and the inline asks use the window's `picking`
+// ("wsx-acc-…"), so Escape, a section change and another popup close them as they close the font lists.
 
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Popup, InputState, Input } from "gpui-base";
-import { theme, shared, setShared, home, appHome, run, notify, props, closeOverlay, spaces, terminals, readTextFile, window } from "herdr";
-import { exec } from "./posix.js";
-import * as fs from "fs/promises";
+import { theme, shared, setShared, home, appHome, run, notify, props, closeOverlay, spaces, terminals, readTextFile, window, pickFolder } from "herdr";
+import { exec, hostPlatform, inWsl, fs } from "./posix.js";
 import {
   TITLES, USAGE_AGE, LIST_AGE, key as akey, parseAnswer, groupsOf, rowsOf, addChoices, rowView, BUSY_WORDS,
   menuItems, signinTab, removeWords, signoutWords, nextDefault, countOn, withUsage, withDefault, withName, usageDue, stillWaiting,
   identifyDue, withIdentity, signinUrlFile, signinUrlOf, signinAskFile, askOf, codeView,
+  existingChoices, existingProblem, existingArgs, windowsPath, tildePath,
 } from "./accountfacts.js";
 import { group, page as pageOf, stateRow } from "./look.js";
 
@@ -42,13 +48,14 @@ const WAITING = "workspaces.accounts.waiting";
 const ADD_PICK = "wsx-acc-add";
 const RENAME = "wsx-acc-rename";
 const ASK = "wsx-acc-ask";
+const EXIST = "wsx-acc-existing";
 const menuPick = (k) => `wsx-acc-menu:${k}`;
 const accountBin = () => `${appHome()}/mods/ws-switcher/bin/herdr-ws-account`;
 const errMsg = (e) => String(e?.message ?? e);
 
 // herdr-ws-account under Herdr's own home (the sandbox's in the sandbox), its answer parsed.
 async function call(args, timeout = 30000) {
-  const win = window()?.platform === "windows";
+  const win = hostPlatform() === "windows";
   const r = await (win ? exec(accountBin(), args, { timeout }) : exec("env", [`HOME=${home()}`, accountBin(), ...args], { timeout }))
     .catch((e) => ({ code: 1, stdout: "", stderr: errMsg(e) }));
   return parseAnswer(r);
@@ -78,7 +85,17 @@ export function accountsInit(view, cx) {
     codeInput: InputState.new({ value: "", placeholder: "Paste the code from the browser" }),
     codeFocused: false,
     codeFor: null,
+    // Add account's existing-folder form: { agent, title, icon, error, busy } while it's open.
+    exist: null,
+    existPath: InputState.new({ value: "", placeholder: "~/.claude-…" }),
+    existName: InputState.new({ value: "", placeholder: "A name for it (optional)" }),
+    existFocus: null, // "path" | "name": which box has the keyboard
   };
+  for (const [box, which] of [[acc.existPath, "path"], [acc.existName, "name"]]) {
+    box.on("focus", (_e, cx) => { acc.existFocus = which; cx.notify(); });
+    box.on("blur", (_e, cx) => { if (acc.existFocus === which) acc.existFocus = null; cx.notify(); });
+    box.on("submit", (_e, cx) => addExisting(view, cx));
+  }
   acc.codeInput.on("focus", (_e, cx) => { acc.codeFocused = true; cx.notify(); });
   acc.codeInput.on("blur", (_e, cx) => { acc.codeFocused = false; cx.notify(); });
   acc.codeInput.on("submit", (_e, cx) => { if (acc.codeFor) submitCode(view, acc.codeFor, cx); });
@@ -300,6 +317,72 @@ function addAccount(view, agent, cx) {
     cx.notify();
     signIn(view, agent, id, true, cx);
   });
+}
+
+// Add account's "Existing … folder…": the form at the top of the card, its path box focused.
+function startExisting(view, c, cx) {
+  const acc = view.wsx.acc;
+  closePicking(view, cx);
+  acc.rename = null;
+  acc.ask = null;
+  acc.exist = { agent: c.agent, title: c.title, icon: c.icon, error: null, busy: false };
+  acc.existPath.set_value(c.prefill);
+  acc.existPath.set_placeholder?.(`${c.prefill}…`);
+  acc.existName.set_value("");
+  view.picking = EXIST;
+  acc.existFocus = "path";
+  acc.existPath.focus();
+  cx.notify();
+}
+
+// Browse…: the system's folder picker; its answer in the path box, home as ~. In Herdr's WSL mode the
+// picker is Windows' (C:\…, \\wsl.localhost\<distro>\…): `wslpath -u` names it in the distro.
+function browseExisting(view, cx) {
+  const acc = view.wsx.acc, ex = acc.exist;
+  if (!ex || ex.busy) return;
+  cx.spawn(async (cx) => {
+    let p = null;
+    try { p = await pickFolder({ prompt: `Use as a ${TITLES[ex.agent]} account` }); } catch { p = null; }
+    if (!p || acc.exist !== ex) return;
+    if (inWsl() && windowsPath(p)) {
+      const r = await exec("wslpath", ["-u", p], { timeout: 10000 }).catch(() => null);
+      if (r?.code !== 0 || !String(r.stdout).trim().startsWith("/")) { ex.error = `${p} isn't a folder the distro can reach.`; cx.notify(); return; }
+      p = String(r.stdout).trim();
+    }
+    acc.existPath.set_value(tildePath(p, home()));
+    ex.error = null;
+    cx.notify();
+  });
+}
+
+// Add: herdr-ws-account existing; its refusal stays under the form, else the row comes in and is read.
+function addExisting(view, cx) {
+  const acc = view.wsx.acc, ex = acc.exist;
+  if (!ex || ex.busy || view.picking !== EXIST) return;
+  const path = acc.existPath.value(), name = acc.existName.value();
+  const problem = existingProblem(path);
+  if (problem) { ex.error = problem; cx.notify(); return; }
+  ex.busy = true;
+  ex.error = null;
+  cx.notify();
+  cx.spawn(async (cx) => {
+    const r = await call(existingArgs(ex.agent, path, name), 30000);
+    ex.busy = false;
+    if (r.error || !r.value?.id) { ex.error = r.error ?? "No account id came back."; cx.notify(); return; }
+    if (acc.exist === ex) { acc.exist = null; if (view.picking === EXIST) closePicking(view, cx); }
+    if (r.value.added === false) notify({ title: "That folder is an account already", body: `It's ${r.value.id}${name ? `, now called ${String(name).trim()}` : ""}.`, level: "info" });
+    await afterChange(acc);
+    cx.notify();
+    await readFull(acc, cx);
+    readUsages(acc, cx, { agent: ex.agent, id: String(r.value.id) });
+  });
+}
+
+function cancelExisting(view, cx) {
+  const acc = view.wsx.acc;
+  if (acc.exist?.busy) return;
+  acc.exist = null;
+  closePicking(view, cx);
 }
 
 // Sign in (a signed-out row), Sign in again (the menu) or a new account's: in the background, the
@@ -596,6 +679,26 @@ function headerRow(t) {
     .child(div().w(COL.more).flex_none());
 }
 
+// The existing-folder form, the card's first row while it's open: the agent's icon, the path box and
+// Browse…, then the name box, Cancel and Add (the page's primary then), and what's wrong under them.
+function existingForm(t, view) {
+  const acc = view.wsx.acc, ex = acc.exist;
+  const box = (state, focused) => Input.new(state).flex_1().min_w(0).h(28).px(9).rounded(6).border_1()
+    .border_color(focused ? t.accent : t.input).bg(t.background).text_size(13).text_color(t.foreground);
+  return v_flex().id("wsx-acc-existing").w_full().px(16).pt(10).pb(12).gap(8)
+    .child(div().text_size(12).text_color(t.dim).child(`${ex.title.replace(/…$/, "")}: a setup kept elsewhere (its own sign-in, settings and hooks), used as it is. Nothing in it is changed or removed.`))
+    .child(h_flex().w_full().gap(COL.gap).items_center()
+      .child(image(ex.icon).size(COL.icon).flex_none().rounded(3))
+      .child(box(acc.existPath, acc.existFocus === "path"))
+      .child(rowButton(t, "wsx-acc-existing-browse", "Browse…", (_e, cx) => browseExisting(view, cx))))
+    .child(h_flex().w_full().gap(COL.gap).items_center()
+      .child(div().w(COL.icon).flex_none())
+      .child(box(acc.existName, acc.existFocus === "name"))
+      .child(link(t, "wsx-acc-existing-cancel", "Cancel", (_e, cx) => cancelExisting(view, cx)))
+      .child(button(t, "wsx-acc-existing-add", ex.busy ? "Adding…" : "Add", (_e, cx) => addExisting(view, cx), "primary", ex.busy)))
+    .when(Boolean(ex.error), (el) => el.child(div().pl(COL.icon + COL.gap).text_size(12).line_height("17px").text_color(t.blocked).child(ex.error)));
+}
+
 // The page: the window's body shows it for "accounts".
 export function accountsPage(t, view) {
   const acc = view.wsx?.acc;
@@ -608,12 +711,18 @@ export function accountsPage(t, view) {
   const asking = view.picking === ASK && acc?.ask;
   // …or while a sign-in asks for the code from the browser (its Sign in leads).
   const codeAsked = Object.values(acc?.signing ?? {}).some((s) => s?.ask);
+  // …or while the existing-folder form is open (its Add leads).
+  const existing = view.picking === EXIST && acc?.exist ? acc.exist : null;
 
   const addTrigger = button(t, "wsx-acc-add", acc?.adding ? "Adding…" : "Add account ▾", (_e, cx) => togglePick(view, ADD_PICK, cx),
-    asking || codeAsked ? "plain" : "primary", !acc || !list || !choices.length || Boolean(acc.adding));
+    asking || codeAsked || existing ? "plain" : "primary", !acc || !list || !choices.length || Boolean(acc.adding));
+  const folders = existingChoices(list);
   const add = Popup.new("wsx-acc-add-pop", addTrigger).anchor("top_right")
-    .when(addOpen && Boolean(acc), (el) => el.content(popList(t, view, "wsx-acc-add-list",
-      choices.map((c) => ({ id: c.agent, label: c.title, icon: c.icon, onClick: (_e, cx) => addAccount(view, c.agent, cx) })), 200)));
+    .when(addOpen && Boolean(acc), (el) => el.content(popList(t, view, "wsx-acc-add-list", [
+      ...choices.map((c) => ({ id: c.agent, label: c.title, icon: c.icon, onClick: (_e, cx) => addAccount(view, c.agent, cx) })),
+      ...(folders.length ? [{ sep: true }] : []),
+      ...folders.map((c) => ({ id: `existing-${c.agent}`, label: c.title, icon: c.icon, onClick: (_e, cx) => startExisting(view, c, cx) })),
+    ], 230)));
 
   // Herdr 0.1.19's look (look.js): the page's title heads the one card, Add account at its right;
   // reading, a failed read and nothing installed are a row of the card; the sentence is its caption.
@@ -622,5 +731,5 @@ export function accountsPage(t, view) {
   if (!acc || (!list && !acc.error)) return card([stateRow(t, "wsx-acc-reading", "reading", "Reading accounts…")]);
   if (!list) return card([stateRow(t, "wsx-acc-error", "error", `Couldn't read the accounts: ${acc.error}`)]);
   if (!groupsOf(list).length) return card([stateRow(t, "wsx-acc-none", "empty", "Claude, Codex and Antigravity aren't installed here.")]);
-  return card([headerRow(t), ...rows.map((r) => accountRow(t, view, r.group, r.a, r.sep, waiting))]);
+  return card([...(existing ? [existingForm(t, view)] : []), headerRow(t), ...rows.map((r) => accountRow(t, view, r.group, r.a, r.sep, waiting))]);
 }

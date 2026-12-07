@@ -62,8 +62,7 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Popup, InputState, Input } from "gpui-base";
 import { theme, shared, setShared, home, appHome, readTextFile, writeTextFile, notify, checking, knownAgents, props, closeOverlay, openOverlay, window } from "herdr";
-import { exec } from "./posix.js";
-import * as fs from "fs/promises";
+import { exec, hostPlatform, inWsl, fs } from "./posix.js";
 import { SETTINGS_FILE, EXPERIMENTS, FEATURES, FILES_SETTINGS, EDITOR_CATALOG, LINUX_APPS_SH, parseLinuxApps, AUTOMATIONS_SETTINGS, VAULT_SETTINGS, TABS_SETTING, UPDATES_SETTING, withUpdatesCheck, parseSettings, withExperiment, withTabsSetting, tabsSetting, withFeature, withFileSetting, withAutomationSetting, withVaultSetting, experimentOn, featureOn, fileSetting, automationSetting, vaultSetting, appChoices, appLabel, automationCount, automationsLine, platformWords } from "./settingsfacts.js";
 import { BROKER_OPS, STATUS_ARGS, parseBrokerStatus, actionError, brokerView, pressBroker } from "./brokerfacts.js";
 import { ENGINE_STATUS_ARGS, ENGINE_INSTALL_ARGS, ENGINE_UNINSTALL_ARGS, SESSIONS_ARGS, PROFILES_ARGS, CLOSE_ARGS, CLOSE_ALL_ARGS, RESET_PROFILE_ARGS, INTRO as BROWSER_INTRO, NO_SESSIONS, NO_PROFILES, BUSY as BROWSER_BUSY, parseEngineStatus, parseSessions, parseProfiles, browserActionError, browserEngineView, pressBrowser, keepConfirm, sessionsMoved, sessionRow, profileRow, sessionsHeading, profileKey, UNLINK_ARGS, linkRows, linksMoved, addCookiesButton, addedLine, unlinkedLine, AFTER_MS } from "./browserfacts.js";
@@ -331,7 +330,7 @@ async function load(x, wait = false) {
     for (const core of await fs.readdir(resumeDir).catch(() => [])) {
       count += (await fs.readdir(`${resumeDir}/${core}`).catch(() => [])).filter((f) => f.endsWith(".cmd")).length;
     }
-    const config = await readTextFile(`${home()}/${window()?.platform === "windows" ? "AppData/Roaming" : ".config"}/herdr-core/config.toml`).catch(() => null);
+    const config = await readTextFile(`${home()}/${hostPlatform() === "windows" ? "AppData/Roaming" : ".config"}/herdr-core/config.toml`).catch(() => null);
     x.resume = { on: await sw(`${resumeDir}/switch`), count, ready: (config ?? "").includes("herdr-ws-resume") };
     const guideText = await readTextFile(guideFile()).catch(() => null);
     x.guide = { on: await sw(`${home()}/.herdr/guide/switch`), bytes: guideText ? guideText.length : 0 };
@@ -595,7 +594,7 @@ function brokerAct(x, op, cx) {
 const newBrowser = () => ({ status: null, readError: null, sessions: [], profiles: [], sessionsError: null, profilesError: null, busy: null, failed: null, confirm: null, at: 0, reading: null, listChangedAt: 0, linksChangedAt: 0, after: null });
 // What the Add cookies dialog says when it closes (ws-vault cookiefacts.js ADDED_KEY).
 const COOKIES_KEY = "workspaces.browser.cookies";
-const browserWindows = () => window()?.platform === "windows";
+const browserWindows = () => hostPlatform() === "windows";
 
 // engine status, list --all and profile list --all, at once, when the last read is 10 s old (or
 // force; soon: the page was just opened, so a read 1 s old is enough), never during an action (its
@@ -734,7 +733,8 @@ async function findApps(x) {
   if (x.apps || x.appsLoading) return false;
   x.appsLoading = true;
   try {
-    const platform = window()?.platform ?? "macos";
+    // Herdr's WSL mode ("wsl"): the editors in the distro, no desktop app list.
+    const platform = inWsl() ? "wsl" : hostPlatform() ?? "macos";
     let catalogInstalled = [], macApps = [], system = null;
     {
       const bins = EDITOR_CATALOG.map((e) => e.binary).join(" ");
@@ -795,7 +795,7 @@ function editGuide(x, cx) {
 // button for 1.5 s, or the clipboard command's error as a toast.
 function copyResume(x, cx) {
   cx.spawn(async (cx) => {
-    const r = await exec("sh", ["-c", COPY, "sh", resumeLine(window()?.platform ?? "macos")]).catch((e) => ({ code: 1, stdout: "", stderr: errMsg(e) }));
+    const r = await exec("sh", ["-c", COPY, "sh", resumeLine(hostPlatform() ?? "macos")]).catch((e) => ({ code: 1, stdout: "", stderr: errMsg(e) }));
     if (r.code === 0) { x.resumeCopiedAt = Date.now(); cx.timer.after(1600, (cx) => cx.notify()); }
     else notify({ title: "Couldn't copy it", body: String(r.stderr || r.stdout || "").trim() || "The clipboard command failed.", level: "error" });
     cx.notify();
@@ -858,7 +858,7 @@ function askUpdateCheck(x, cx) {
 // line); "Copied" on the button for 1.5 s, or the clipboard command's error as a toast.
 function copyUpdate(x, cx) {
   cx.spawn(async (cx) => {
-    const r = await exec("sh", ["-c", COPY, "sh", updateCommand(window()?.platform ?? "macos")]).catch((e) => ({ code: 1, stdout: "", stderr: errMsg(e) }));
+    const r = await exec("sh", ["-c", COPY, "sh", updateCommand(hostPlatform() ?? "macos")]).catch((e) => ({ code: 1, stdout: "", stderr: errMsg(e) }));
     if (r.code === 0) x.updCopiedAt = Date.now();
     else notify({ title: "Couldn't copy it", body: String(r.stderr || r.stdout || "").trim() || "The clipboard command failed.", level: "error" });
     cx.notify();
@@ -933,7 +933,7 @@ export function updatesBlock(view) {
       .child(button(t, "wsx-u-whats-new", "What's new", (_e, cx) => cx.open_url(r.url)))
       .when(Boolean(r.ready), (el) => el.child(copy))
       .child(check)));
-  const command = updateCommand(window()?.platform ?? "macos");
+  const command = updateCommand(hostPlatform() ?? "macos");
   const ws = v_flex().id("wsx-u-ws").w_full().child(head)
     .when(Boolean(r.ready), (el) => el.child(div().w_full().px(16).pb(12).child(div().id("wsx-u-command").w_full().p(10).rounded(8)
       .border_1().border_color(t.border).bg(t.background).font_family("JetBrains Mono").text_size(12).line_height("17px").text_color(t.foreground).child(command))));
@@ -1097,7 +1097,7 @@ function automationsPage(t, x, view) {
     : !runner.running ? "On, but not running yet"
     : runner.via === "launchd" || runner.via === "systemd" || runner.via === "task" ? `On: running via ${runner.via === "task" ? "Task Scheduler" : runner.via}${runner.pid ? ` (pid ${runner.pid})` : ""}`
     : `On: running in herdr-core${runner.pid ? ` (pid ${runner.pid})` : ""}`);
-  const platform = window()?.platform ?? "macos";
+  const platform = hostPlatform() ?? "macos";
   const mac = platform === "macos";
   const canLogin = mac || platform === "linux" || platform === "windows";
   const loginNote = turning("login") ?? (!canLogin ? "macOS, Linux and Windows only."
@@ -1190,7 +1190,7 @@ function featuresPage(t, x) {
   // Desktop notifications go under the bell's row, in its group (Notifications).
   const desk = x.desk;
   const deskOn = desk?.on === true;
-  const line = deskLine(desk, window()?.platform ?? "macos");
+  const line = deskLine(desk, hostPlatform() ?? "macos");
   const deskRow = row(t, "wsx-f-desktop", DESK_TITLE, DESK_ABOUT, line.text,
     toggle(t, "wsx-f-desktop-switch", deskOn, (_e, cx) => flipDesk(x, cx), Boolean(x.deskBusy) || !desk || desk.on === null),
     line.warn, !deskOn);
@@ -1368,7 +1368,7 @@ function browserPage(t, x, view) {
   const win = browserWindows();
   const engineOp = b.busy && (b.busy.op === "install" || b.busy.op === "uninstall") ? b.busy.op : b.busy ? "other" : null;
   const engineFail = b.failed && (b.failed.op === "install" || b.failed.op === "uninstall") ? b.failed.text : null;
-  const v = browserEngineView(b.status, { featureOn: !off_, guideOn: x.guide?.on !== false, sessions: b.sessions.length, platform: window()?.platform ?? "macos", busy: engineOp, error: engineFail, readError: b.readError, confirm: b.confirm?.op === "uninstall", home: home() });
+  const v = browserEngineView(b.status, { featureOn: !off_, guideOn: x.guide?.on !== false, sessions: b.sessions.length, platform: hostPlatform() ?? "macos", busy: engineOp, error: engineFail, readError: b.readError, confirm: b.confirm?.op === "uninstall", home: home() });
   const tone = (c) => (c.tone === "ok" ? t.done : c.tone === "warn" ? t.working : t.muted);
   const chip = (c) => div().flex_none().h(20).px(7).rounded(10).flex().items_center().text_size(11.5)
     .bg(c.tone === "dim" ? t.raised : tone(c) + "24").text_color(tone(c)).child(c.label);

@@ -23,6 +23,8 @@ export const home = () => os.homedir();
 export const appHome = () => process.env.HERDR_APP_HOME || `${home()}/.config/herdr-app`;
 export const runnerDir = () => `${home()}/.herdr/runner`;
 export const checking = () => false;
+// The app's settings: posix.js asks for `wsl`, which the runner never has (it runs where its commands do).
+export const settings = () => ({});
 export const window = () => ({ platform: process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : "linux" });
 // What the window shows: Herdr's view.json (the shown space, and each space's shown
 // tab), read with the layout document, while the window is open (its socket answers).

@@ -140,7 +140,8 @@
 # --parent note which terminal started it, in the background, so the History screen
 # can fold the helper's conversation under the one that started it.
 #
-# Claude, Codex and Antigravity start on an account: the one --account names, else the
+# Claude, Codex and Antigravity start on an account: the one --account names (or a preset's
+# `account:`), else the workspace's ("accounts": { "claude": "<id>" } in its workspace.jsonc), else the
 # agent's default in ~/.herdr/accounts.json (Settings > Accounts; herdr-ws-account, beside
 # this script, keeps it). The main account is the agent's own sign-in and changes nothing.
 # Any other one sets the agent's folder (Claude: CLAUDE_CONFIG_DIR, Codex: CODEX_HOME,
@@ -366,64 +367,6 @@ if [ -z "$account" ] && [ -n "$presets" ]; then
     [ "$pprog" = "${agent##*/}" ] && account=$pacct
   fi
 fi
-case "${agent##*/}" in
-  claude | codex | agy)
-    # (Not when only printing what it's told: the account changes none of it.)
-    if [ -z "$printing" ] && { [ -n "$account" ] || [ -f "$HOME/.herdr/accounts.json" ]; }; then
-      if [ -z "$acct" ]; then
-        [ -z "$account" ] || { echo "herdr-ws-agent: --account needs herdr-ws-account (it's beside this script in the ws-switcher mod)" >&2; exit 1; }
-      elif out=$("$acct" env "${agent##*/}" "${account:-default}"); then
-        acctid=$(printf '%s\n' "$out" | sed -n 's/^id //p' | sed -n 1p)
-        acctenv=$(printf '%s\n' "$out" | sed '/^id /d')
-      elif [ -n "$account" ]; then exit 1
-      else echo "herdr-ws-agent: couldn't read the default account; starting on the agent's own sign-in" >&2
-      fi
-    fi
-    ;;
-esac
-note=herdr-ws-agent skip= take=
-[ -n "$acctid" ] && note="$note --account $(q "$acctid")"
-while IFS= read -r f; do
-  [ -n "$f" ] && note="$note --instructions $(q "$f")"
-done <<EOF
-$presets
-EOF
-note="$note $(q "$agent")"
-# Antigravity's flags (Go's flag package): those in $bare take no value, any other
-# the next word. Its first message (-i) and the conversation it continues
-# (--conversation) stay out, and a print run (-p, --print, --prompt) isn't noted.
-oneshot=
-if [ "${agent##*/}" = agy ]; then
-  bare=" --dangerously-skip-permissions --disable-slash-commands --new-project --remote-agent --remote-control --sandbox -h --help "
-  many=" "
-fi
-for w in "$@"; do
-  if [ -n "$skip" ]; then skip=; case "$w" in -*) ;; *) continue ;; esac; fi
-  if [ "${agent##*/}" = agy ] && [ -z "$take" ]; then
-    case "$w" in
-      -i | --prompt-interactive | --conversation) skip=1; continue ;;
-      -i=* | --prompt-interactive=* | --conversation=*) continue ;;
-      -p | --print | --prompt | -p=* | --print=* | --prompt=*) oneshot=1 ;;
-    esac
-  fi
-  # Claude's print run gets no status line.
-  if [ "${agent##*/}" = claude ] && [ -z "$take" ]; then
-    case "$w" in -p | --print) oneshot=1 ;; esac
-  fi
-  if [ "$take" = one ]; then take=; case "$w" in -*) ;; *) note="$note $(q "$w")"; continue ;; esac; fi
-  if [ "$take" = all ]; then case "$w" in -*) take= ;; *) note="$note $(q "$w")"; continue ;; esac; fi
-  [ "$take" = rest ] && continue
-  case "$w" in
-    --) take=rest; continue ;;
-    --resume | -r | --session-id) skip=1; continue ;;
-    --resume=* | --session-id=* | --continue | -c | --fork-session) continue ;;
-    --*=*) ;;
-    -*) case "$bare" in *" $w "*) ;; *) case "$many" in *" $w "*) take=all ;; *) take=one ;; esac ;; esac ;;
-    *) continue ;;
-  esac
-  note="$note $(q "$w")"
-done
-
 index=$HOME/.herdr/workspaces/.index
 trees=$HOME/.herdr/worktrees
 tab=$(printf '\t')
@@ -485,6 +428,66 @@ if [ -n "$pws" ]; then
   fi
   [ -n "$ws" ] || { echo "herdr-ws-agent: there's no workspace \"$pws\" (an id is a folder's name in ~/.herdr/workspaces, and Herdr must have run since it was made)" >&2; exit 1; }
 fi
+
+case "${agent##*/}" in
+  claude | codex | agy)
+    # (Not when only printing what it's told: the account changes none of it.)
+    if [ -z "$printing" ] && { [ -n "$account" ] || [ -f "$HOME/.herdr/accounts.json" ]; }; then
+      if [ -z "$acct" ]; then
+        [ -z "$account" ] || { echo "herdr-ws-agent: --account needs herdr-ws-account (it's beside this script in the ws-switcher mod)" >&2; exit 1; }
+      # No account named: the workspace's own ("accounts" in its workspace.jsonc), else the agent's default.
+      elif out=$(if [ -n "$ws" ]; then "$acct" env "${agent##*/}" "${account:-default}" --workspace "$ws"; else "$acct" env "${agent##*/}" "${account:-default}"; fi); then
+        acctid=$(printf '%s\n' "$out" | sed -n 's/^id //p' | sed -n 1p)
+        acctenv=$(printf '%s\n' "$out" | sed '/^id /d')
+      elif [ -n "$account" ]; then exit 1
+      else echo "herdr-ws-agent: couldn't read the default account; starting on the agent's own sign-in" >&2
+      fi
+    fi
+    ;;
+esac
+note=herdr-ws-agent skip= take=
+[ -n "$acctid" ] && note="$note --account $(q "$acctid")"
+while IFS= read -r f; do
+  [ -n "$f" ] && note="$note --instructions $(q "$f")"
+done <<EOF
+$presets
+EOF
+note="$note $(q "$agent")"
+# Antigravity's flags (Go's flag package): those in $bare take no value, any other
+# the next word. Its first message (-i) and the conversation it continues
+# (--conversation) stay out, and a print run (-p, --print, --prompt) isn't noted.
+oneshot=
+if [ "${agent##*/}" = agy ]; then
+  bare=" --dangerously-skip-permissions --disable-slash-commands --new-project --remote-agent --remote-control --sandbox -h --help "
+  many=" "
+fi
+for w in "$@"; do
+  if [ -n "$skip" ]; then skip=; case "$w" in -*) ;; *) continue ;; esac; fi
+  if [ "${agent##*/}" = agy ] && [ -z "$take" ]; then
+    case "$w" in
+      -i | --prompt-interactive | --conversation) skip=1; continue ;;
+      -i=* | --prompt-interactive=* | --conversation=*) continue ;;
+      -p | --print | --prompt | -p=* | --print=* | --prompt=*) oneshot=1 ;;
+    esac
+  fi
+  # Claude's print run gets no status line.
+  if [ "${agent##*/}" = claude ] && [ -z "$take" ]; then
+    case "$w" in -p | --print) oneshot=1 ;; esac
+  fi
+  if [ "$take" = one ]; then take=; case "$w" in -*) ;; *) note="$note $(q "$w")"; continue ;; esac; fi
+  if [ "$take" = all ]; then case "$w" in -*) take= ;; *) note="$note $(q "$w")"; continue ;; esac; fi
+  [ "$take" = rest ] && continue
+  case "$w" in
+    --) take=rest; continue ;;
+    --resume | -r | --session-id) skip=1; continue ;;
+    --resume=* | --session-id=* | --continue | -c | --fork-session) continue ;;
+    --*=*) ;;
+    -*) case "$bare" in *" $w "*) ;; *) case "$many" in *" $w "*) take=all ;; *) take=one ;; esac ;; esac ;;
+    *) continue ;;
+  esac
+  note="$note $(q "$w")"
+done
+
 
 # A file's instructions: without front matter (--- lines at the top), without
 # <!-- comments -->, and without blank lines at either end.

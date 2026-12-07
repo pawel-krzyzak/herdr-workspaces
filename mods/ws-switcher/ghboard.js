@@ -17,8 +17,7 @@
 // whether it was closed, as last seen) is in ~/.herdr/runner/github.json.
 
 import { shared, setShared, readTextFile, writeTextFile, notify } from "herdr";
-import { exec } from "./posix.js";
-import * as fs from "fs/promises";
+import { exec, fs } from "./posix.js";
 import { wsDir, message, boardOf, split, field, withFields, Store } from "./automations.js";
 import { ITEM_ID, itemsQuery, shape, chip, step, refOf, ghError } from "./ghfacts.js";
 import { cardAt } from "./prs.js";

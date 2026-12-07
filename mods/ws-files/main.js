@@ -152,8 +152,9 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView, InputState, Input, Popup, ScrollHandle, h_resizable, resizable_panel } from "gpui-base";
 import { spaces, panes, focused, readTextFile, writeTextFile, watchFolder, theme, settings, window, props, shared, setShared, checking, machines, home, appHome, closeOverlay, openOverlay, run, nextCommand, notify } from "herdr";
-import { exec } from "./posix.js";
-import * as fs from "fs/promises";
+import { exec, hostPlatform, inWsl, fs } from "./posix.js";
+// The opener's platform: Herdr's WSL mode opens the distro's files with Windows apps (filesfacts' "wsl").
+const openerPlatform = () => (inWsl() ? "wsl" : hostPlatform() ?? "macos");
 import { locate, toRemember } from "./follow.js";
 import { repoStatus, dueNow, statusRequest, settleRequest } from "./gitscan.js";
 import {
@@ -261,7 +262,7 @@ async function directory(path, on) {
     return Array.isArray(result) ? result : [result];
   };
   // Windows: Git's sh lists in a tenth of PowerShell's time; PowerShell only when there's no sh.
-  const local = !on && window()?.platform === "windows";
+  const local = !on && hostPlatform() === "windows";
   if (local) path = String(path).replace(/\\/g, "/");
   const script = 'n=0; for p in "$1"/* "$1"/.[!.]* "$1"/..?*; do [ -e "$p" ] || [ -L "$p" ] || continue; name=${p##*/}; [ "$name" = .git ] && continue; if [ -d "$p" ]; then kind=d; else kind=f; fi; printf "%s\\0%s\\0" "$kind" "$name"; n=$((n+1)); [ "$n" -gt 500 ] && break; done; test -d "$1"';
   let r;
@@ -279,7 +280,7 @@ async function directory(path, on) {
 
 // A file's size in bytes on its machine, or null when it isn't there (or isn't a file).
 async function sizeOf(path, on) {
-  if (!on && window()?.platform === "windows") {
+  if (!on && hostPlatform() === "windows") {
     const r = await exec("sh", ["-c", '[ -f "$1" ] && wc -c < "$1"', "files", String(path).replace(/\\/g, "/")]).catch(() => null);
     const n = Number(String(r?.stdout ?? "").trim());
     if (r) return r.code === 0 && String(r.stdout).trim() && Number.isFinite(n) ? n : null;
@@ -1644,7 +1645,7 @@ export default class Files extends View {
     cx.spawn(async cx => {
       let r;
       try {
-        if (!on && window()?.platform === "windows") {
+        if (!on && hostPlatform() === "windows") {
           r = await exec("rg", ["--vimgrep", "--max-count", "50", "--max-filesize", "1M", "--max-columns", "300", "--max-columns-preview", "--color", "never", "--fixed-strings", "--smart-case", "--", query, where], { timeout: 20000 }).catch((e) => ({ code: 2, stderr: String(e), stdout: "" }));
           r = { ...r, stdout: String(r.stdout ?? "").split("\n").slice(0, 201).join("\n") };
         } else {
@@ -1680,7 +1681,7 @@ export default class Files extends View {
     const key = dir ? "/" : ext;
     const cached = this.appsCache.get(key);
     if (cached && Date.now() - cached.at < APPS_FRESH) return cached;
-    const platform = window()?.platform ?? "macos";
+    const platform = openerPlatform();
     if (!this.catalogIds) {
       const bins = EDITOR_CATALOG.map((e) => e.binary).join(" ");
       // Windows: the JetBrains commands are .cmd files, which sh's command -v finds only by that name.
@@ -1735,7 +1736,7 @@ export default class Files extends View {
   // target: { abs, ext, dir } of a row of the tree (the right-click menu), else the open file.
   openWith(app, cx, explicit = false, target = null) {
     if (this.on || (!target && !this.file)) return;
-    const abs = target?.abs ?? `${this.root}/${this.file}`, ext = target ? target.ext : extOf(this.file), platform = window()?.platform ?? "macos";
+    const abs = target?.abs ?? `${this.root}/${this.file}`, ext = target ? target.ext : extOf(this.file), platform = openerPlatform();
     const { cmd, args } = launchCommand(app, abs, !target && app.kind === "editor" ? this.cursorLine() : null, platform, { winapps: WINAPPS() });
     this.withOpen = false;
     cx.spawn(async cx => {
@@ -1760,7 +1761,7 @@ export default class Files extends View {
 
   copyPath(cx) {
     if (!this.file) return;
-    cx.write_to_clipboard(nativePath(`${this.root}/${this.file}`, window()?.platform));
+    cx.write_to_clipboard(nativePath(`${this.root}/${this.file}`, hostPlatform()));
     this.copiedAt = Date.now();
     cx.notify();
   }
@@ -1974,17 +1975,17 @@ export default class Files extends View {
   // second Popup beside it (to its left when the window has no room on the right).
 
   // The write steps run in a shell on the folder's machine: not on Windows itself.
-  writes() { return Boolean(this.on) || window()?.platform !== "windows" || localSh !== false; }
+  writes() { return Boolean(this.on) || hostPlatform() !== "windows" || localSh !== false; }
 
   // Names that differ only in case are the same entry here (macOS, Windows), not on another machine.
-  caseless() { return !this.on && window()?.platform !== "linux"; }
+  caseless() { return !this.on && hostPlatform() !== "linux"; }
 
   // The names in a folder of the tree (relative, "" the root), as last listed.
   namesIn(dir) { return (this.entries.get(dir) ?? []).map((e) => e.name); }
 
   // Paths go to sh with "/" (Git's sh on Windows takes C:/Users/…, and its dirname splits on "/").
   sh(script, args) {
-    if (!this.on && window()?.platform === "windows") args = args.map((a) => String(a).replace(/\\/g, "/"));
+    if (!this.on && hostPlatform() === "windows") args = args.map((a) => String(a).replace(/\\/g, "/"));
     return exec("sh", ["-c", script, "files", ...args], { on: this.on, timeout: 60000 }).catch((e) => ({ code: 1, stderr: String(e?.message ?? e), stdout: "" }));
   }
 
@@ -2028,8 +2029,8 @@ export default class Files extends View {
         run("tab.new", { ...(space ? { space } : {}), folder: m.dir ? abs : dirName(abs) });
         break;
       }
-      case "copy-path": this.copyText(nativePath(abs, window()?.platform), "Path copied", cx); break;
-      case "copy-rel": this.copyText(nativePath(m.path, window()?.platform), "Relative path copied", cx); break;
+      case "copy-path": this.copyText(nativePath(abs, hostPlatform()), "Path copied", cx); break;
+      case "copy-rel": this.copyText(nativePath(m.path, hostPlatform()), "Relative path copied", cx); break;
       case "rename": this.startRename(m.path, m.dir, cx); break;
       case "duplicate": this.duplicate(m, cx); break;
       case "trash":
@@ -2088,7 +2089,7 @@ export default class Files extends View {
   editProblem(name) {
     const ed = this.edit;
     if (!ed) return null;
-    const p = nameProblem(name, { mode: ed.mode === "rename" ? "rename" : ed.mode, taken: this.namesIn(ed.dir), old: ed.path ? baseName(ed.path) : null, caseless: this.caseless(), isDir: ed.isDir, windows: !this.on && window()?.platform === "windows" });
+    const p = nameProblem(name, { mode: ed.mode === "rename" ? "rename" : ed.mode, taken: this.namesIn(ed.dir), old: ed.path ? baseName(ed.path) : null, caseless: this.caseless(), isDir: ed.isDir, windows: !this.on && hostPlatform() === "windows" });
     return p === "Type a name" && !ed.tried ? null : p;
   }
 
@@ -2186,7 +2187,7 @@ export default class Files extends View {
   withMenu(el, rowId, t) {
     const m = this.menu;
     if (!m || m.rowId !== rowId) return el;
-    const platform = window()?.platform ?? "macos";
+    const platform = openerPlatform();
     const rows = menuRows({ where: m.where, remote: Boolean(this.on), writes: this.writes(), platform, dir: m.dir });
     let top = 5, subTop = 5;
     const keyed = this.menuItems(m, platform);
@@ -2247,7 +2248,7 @@ export default class Files extends View {
   }
 
   // The rows the keys can light: no line, no row waiting on a save (Rename's "Save first").
-  menuItems(m, platform = window()?.platform ?? "macos") {
+  menuItems(m, platform = openerPlatform()) {
     return menuRows({ where: m.where, remote: Boolean(this.on), writes: this.writes(), platform, dir: m.dir })
       .filter((id) => id !== null && !(id === "rename" && this.blocksRename(m.path)));
   }
@@ -2351,7 +2352,7 @@ export default class Files extends View {
     cx.spawn(async (cx) => {
       const r = await exec("sh", ["-c", TRASH, "files", a.on ? a.abs : String(a.abs).replace(/\\/g, "/")], { on: a.on ?? undefined, timeout: 60000 }).catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }));
       this.trashing = false;
-      if (r.code !== 0 && r.code !== 4) { this.trashError = firstLine(r.stderr) || (window()?.platform === "windows" && !a.on ? "Couldn't move it to the Recycle Bin." : "Couldn't move it to the Trash."); cx.notify(); return; }
+      if (r.code !== 0 && r.code !== 4) { this.trashError = firstLine(r.stderr) || (hostPlatform() === "windows" && !a.on ? "Couldn't move it to the Recycle Bin." : "Couldn't move it to the Trash."); cx.notify(); return; }
       setShared("workspaces.files.changed", { id: `trash-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, kind: "trash", from: a.abs, on: a.on ?? null, at: Date.now(), by: a.by ?? null });
       const where = String(r.stdout ?? "").trim();
       if (where && where !== "Trash") notify({ title: `${a.name} moved to ${where.replace(home() ?? "\0", "~")}`, body: "There's no Trash command here, so it went into that folder.", level: "info", timeout: 5000 });
@@ -2360,7 +2361,7 @@ export default class Files extends View {
   }
 
   trashView(cx) {
-    const t = theme(), a = props().trash, mac = window()?.platform === "macos", win = !a.on && window()?.platform === "windows";
+    const t = theme(), a = props().trash, mac = window()?.platform === "macos", win = !a.on && hostPlatform() === "windows";
     const bin = win ? "the Recycle Bin" : "the Trash";
     const n = this.trashCount;
     const what = a.dir ? (n == null ? `${a.name} and everything in it` : n === 0 ? `${a.name} (empty)` : `${a.name} and the ${n > 10000 ? "10,000+" : n.toLocaleString()} file${n === 1 ? "" : "s"} in it`) : a.name;
@@ -2459,7 +2460,7 @@ export default class Files extends View {
       .children(apps.map((a, i) => row(`${id}-app-${i}`, mark(a), a.label, (cx) => this.openWith(a, cx, true), a.path && a.path === this.systemApp ? "system" : "", a.id === app.id)))
       .child(row(`${id}-app-system`, div().size(16).flex_none(), SYSTEM_APP.label, (cx) => this.openWith(SYSTEM_APP, cx, true), "", app.id === "system"))
       .child(div().h(1).my(4).bg(t.border))
-      .child(row(`${id}-reveal`, svg("mods/ws-files/folder.svg").size(14).flex_none().text_color(t.muted), mac ? "Reveal in Finder" : window()?.platform === "windows" ? "Show in Explorer" : "Show in folder", (cx) => this.openWith({ id: "reveal" }, cx)))
+      .child(row(`${id}-reveal`, svg("mods/ws-files/folder.svg").size(14).flex_none().text_color(t.muted), mac ? "Reveal in Finder" : menuLabel("reveal", openerPlatform()), (cx) => this.openWith({ id: "reveal" }, cx)))
       .child(row(`${id}-copy`, svg("mods/ws-files/copy.svg").size(14).flex_none().text_color(t.muted), "Copy path", (cx) => { this.withOpen = false; this.copyPath(cx); }));
     return Popup.new(`${id}-popup`, trigger).anchor("top_right").when(this.withOpen, (el) => el.content(list));
   }

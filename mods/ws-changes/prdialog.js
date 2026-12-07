@@ -30,8 +30,7 @@ import { h_flex, v_flex, InputState, Input, TextareaState, Textarea, Popup } fro
 import { theme, props, closeOverlay, openOverlay, notify, setShared, shared, readTextFile, writeTextFile, home, window, checking, knownAgents } from "herdr";
 import { openFloating } from "./floatfile.js";
 import { FLOAT_STAMPS, STAMP_KEEP, stampsSeen, stampsStart } from "./floatfacts.js";
-import { exec } from "./posix.js";
-import * as fs from "fs/promises";
+import { exec, hostPlatform, fs } from "./posix.js";
 import { PR_DRAFTER_NAMES, PR_DRAFTER_ORDER, PR_DRAFT_MODEL, PR_DRAFT_TIMEOUT, PR_SCHEMA, SCHEMA_FILE_SH, schemaFileOk, promptBudget, drafterSetting, pickPrDrafters, buildPrPrompt, buildPrDraftCommand, parsePrDraftOutput, allFailed, diffArgs,
   parsePrSetting, withPrSetting, startFields, prGenerator, generatorSummary, okModel, TEMPLATE_PATHS, hasRuleText, rulesSummary, prRulesSpec, rulesToFiles, rulesPressOk } from "./prdrafter.js";
 import { writePreviewToggle, markdownPreview } from "./mdpreview.js";
@@ -550,7 +549,7 @@ export class PrDialog {
     const commits = log === null ? this.commits : log.code === 0 ? parseLog(log.stdout) : [];
     if (!commits.length && stat.code === 0 && !stat.stdout.trim()) throw new Error(`This branch has nothing that isn't in ${base || ref} yet.`);
     return buildPrPrompt({ branch: p.branch, base, conventional: Boolean(this.cc?.on), types: this.cc?.types ?? [], commits,
-      stat: stat.code === 0 ? stat.stdout : "", diff: diff.code === 0 ? diff.stdout : "", budget: promptBudget(window()?.platform),
+      stat: stat.code === 0 ? stat.stdout : "", diff: diff.code === 0 ? diff.stdout : "", budget: promptBudget(hostPlatform()),
       globalRules: rules.global.text ?? "", workspaceRules: rules.ws?.text ?? "", workspace: rules.ws?.id ?? "", repoTemplate: rules.template?.text ?? "", templatePath: rules.template?.path ?? "" });
   }
 

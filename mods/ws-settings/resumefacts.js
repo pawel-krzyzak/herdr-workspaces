@@ -16,4 +16,5 @@ if command -v pbcopy >/dev/null 2>&1; then printf %s "$1" | pbcopy
 elif command -v wl-copy >/dev/null 2>&1; then printf %s "$1" | wl-copy >/dev/null 2>&1
 elif command -v xclip >/dev/null 2>&1; then printf %s "$1" | xclip -selection clipboard >/dev/null 2>&1
 elif command -v powershell >/dev/null 2>&1; then HERDR_CLIP=$1 powershell -NoProfile -NonInteractive -Command 'for ($i = 0; $i -lt 5; $i++) { try { Set-Clipboard -Value $env:HERDR_CLIP -ErrorAction Stop; exit 0 } catch { Start-Sleep -Milliseconds 150 } }; exit 1'
-else echo "no clipboard command (pbcopy, wl-copy, xclip, PowerShell)" >&2; exit 1; fi`;
+elif command -v clip.exe >/dev/null 2>&1; then printf %s "$1" | clip.exe
+else echo "no clipboard command (pbcopy, wl-copy, xclip, PowerShell, clip.exe)" >&2; exit 1; fi`;

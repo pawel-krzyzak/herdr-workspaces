@@ -5,7 +5,7 @@
 // Herdr's `pane.split { argv }` runs argv as it is, unlike `tab.new`, which starts an agent in the
 // person's shell (window.rs agent_argv): this does the same, so the login PATH is loaded and a shell
 // stays when the agent exits.
-//   platform: window().platform; machine: the space's machine (null: this computer); shell: the
+//   platform: where this computer's commands run (posix.js hostPlatform: "linux" in Herdr's WSL mode); machine: the space's machine (null: this computer); shell: the
 //   person's $SHELL here (null: /bin/zsh on macOS, /bin/sh elsewhere).
 export function wrapAgentArgv(argv, { platform = "macos", machine = null, shell = null } = {}) {
   const cmd = (argv ?? []).map(String);

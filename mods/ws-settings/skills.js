@@ -34,7 +34,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { shared, setShared, home, appHome, props, closeOverlay, window, pickFolder } from "herdr";
-import { exec } from "./posix.js";
+import { exec, hostPlatform } from "./posix.js";
 import { openFloating } from "./floatfile.js";
 import {
   INTRO, FIRST_GAPS, parseSkillsAnswer, agentsOf, colWidth, cellOf, cellTip, sectionsOf, searched, searchFoot, shownGaps,
@@ -60,14 +60,14 @@ const AWAY_WORDS = "Show the sidebar to do this";
 let realHome = null;
 const homes = () => [home(), realHome].filter(Boolean);
 async function findRealHome() {
-  if (realHome !== null || window()?.platform === "windows") return;
+  if (realHome !== null || hostPlatform() === "windows") return;
   const r = await exec("sh", ["-c", 'cd "$1" && pwd -P', "sh", home()], { timeout: 5000 }).catch(() => null);
   realHome = r?.code === 0 ? String(r.stdout).trim() : "";
 }
 
 // herdr-ws-skills under Herdr's own home (the sandbox's in the sandbox), its answer parsed.
 async function call(args, timeout = 60000) {
-  const win = window()?.platform === "windows";
+  const win = hostPlatform() === "windows";
   const r = await (win ? exec(skillsBin(), args, { timeout }) : exec("env", [`HOME=${home()}`, skillsBin(), ...args], { timeout }))
     .catch((e) => ({ code: 1, stdout: "", stderr: errText(e) }));
   // Its sentences may name a path: said from home as ~/…, like everything on the page.

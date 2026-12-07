@@ -115,7 +115,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Popup, ScrollHandle } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, knownAgents, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, hc, appHome, home, notify, checking, readTextFile, writeTextFile, nextCommand, settings } from "herdr";
-import { exec } from "./posix.js";
+import { exec, hostPlatform } from "./posix.js";
 import { tokens, wipeLine, mergeTitles, sameTitles } from "./statfacts.js";
 import { keptFolds, restoreCommand, lookStuck, wipeUndo, restoreKey, restoreOutcome, historyAt } from "./listfacts.js";
 import { kindOf as menuKind, menuItems, menuHeight, closeAsks, helpersLine, forkArgv, wipeTargets, agyDir, handoffChoices, handoffLaunch, commandProgram, choiceArgv, providerChoices, choiceLabel, moreAt, agentsCheckLine, HANDOFF_MODES, handoffMode, modePick, secondOpinionLaunch, startedAddress } from "./menufacts.js";
@@ -125,7 +125,7 @@ import { SETTINGS_FILE, parseSettings, experimentOn, featureOn } from "./setting
 import { DRAG, farEnough, toPoint } from "./dragfacts.js";
 import { tabsMode, agentsListShown, hiddenTabs, litAgents, isAgyAgent, isGenericAgyTitle, withConversation } from "./tabfacts.js";
 // The system's trash by its name: the Recycle Bin on Windows, the Trash elsewhere.
-const trashName = () => (window()?.platform === "windows" ? "Recycle Bin" : "Trash");
+const trashName = () => (hostPlatform() === "windows" ? "Recycle Bin" : "Trash");
 
 // The workspace ws-switcher shows, null for every space.
 const workspace = () => (shared("workspaces.defs") ?? []).find((d) => d.id === shared("workspaces.active")) ?? null;
@@ -355,7 +355,8 @@ if command -v pbcopy >/dev/null 2>&1; then printf %s "$1" | pbcopy
 elif command -v wl-copy >/dev/null 2>&1; then printf %s "$1" | wl-copy >/dev/null 2>&1
 elif command -v xclip >/dev/null 2>&1; then printf %s "$1" | xclip -selection clipboard >/dev/null 2>&1
 elif command -v powershell >/dev/null 2>&1; then HERDR_CLIP=$1 powershell -NoProfile -NonInteractive -Command 'for ($i = 0; $i -lt 5; $i++) { try { Set-Clipboard -Value $env:HERDR_CLIP -ErrorAction Stop; exit 0 } catch { Start-Sleep -Milliseconds 150 } }; exit 1'
-else echo "no clipboard command (pbcopy, wl-copy, xclip, PowerShell)" >&2; exit 1; fi`;
+elif command -v clip.exe >/dev/null 2>&1; then printf %s "$1" | clip.exe
+else echo "no clipboard command (pbcopy, wl-copy, xclip, PowerShell, clip.exe)" >&2; exit 1; fi`;
 
 // The kit's Textarea takes Cmd/Ctrl+Enter itself: it puts a line break at the cursor, then
 // emits submit with `secondary`. That break isn't part of the text: take it out again
@@ -390,7 +391,7 @@ const ALIVE = "workspaces.agents.alive"; // { at }, every 5 s from the list copi
 const SWITCHES = "workspaces.agents.switches";
 // History at that conversation, once it's put back (a click on the "Put back" toast and its bell row), while History is on.
 const opensAt = (id, ws) => (featureOn(shared("workspaces.settings"), "history") ? historyAt(id, ws) : null);
-const undoFor = (backup, ws, id) => (backup ? wipeUndo(backup, restoreCommand(`${appHome()}/mods/ws-agents/agywipe.js`, home(), backup, window()?.platform === "windows"), ws, opensAt(id, ws)) : null);
+const undoFor = (backup, ws, id) => (backup ? wipeUndo(backup, restoreCommand(`${appHome()}/mods/ws-agents/agywipe.js`, home(), backup, hostPlatform() === "windows"), ws, opensAt(id, ws)) : null);
 // Each undo's workspace, so the "Put back" toast opens that workspace's History (the command carries only the
 // folder's name). Module state, shared by this code's copies; after a reload, All spaces.
 const UNDO_WS = new Map();
@@ -911,7 +912,10 @@ export default class Agents extends View {
       session: s.session ?? null, file: s.file ?? null, cwd: s.cwd ?? pane?.cwd ?? a.cwd ?? null, cmd: s.cmd ?? null,
       agyWipe: experimentOn(shared("workspaces.settings"), "antigravity-wipe"), agyFresh: s.fresh === true, pid: this.pids?.get(a.address)?.pid ?? null,
       helpers, wipeHelpers, facts: wipeLine(s),
-      accounts, account: currentAccount(kind, this.accountsOn?.[a.address]),
+      // No launcher note: the account its own folder is (stats.js, from its CLAUDE_CONFIG_DIR), and a folder
+      // no account names (ownDir), which Fork starts on again (menufacts.js onOwnFolder()).
+      accounts, account: currentAccount(kind, this.accountsOn?.[a.address] ?? (s.account ? `${kind} ${s.account}` : null)),
+      ownDir: s.account === null && s.configDir ? s.configDir : null,
     };
     f.switch = switchOffered(f, accounts) ? { known: switchKnown(f) } : null;
     return f;
@@ -1602,7 +1606,7 @@ export default class Agents extends View {
     const override = knobs && (this.hoKnobEdited || Boolean(typedModel))
       ? { knobs, model: typedModel || this.hoModel || "", effort: this.hoEffort || "" }
       : {};
-    const launch = handoffLaunch(choice, f, this.hoText.value(), shared("workspaces.launcher") === true, { space: targetSpace, folder, prefill, platform: window()?.platform, ...override, ...(provider ? { provider } : {}) });
+    const launch = handoffLaunch(choice, f, this.hoText.value(), shared("workspaces.launcher") === true, { space: targetSpace, folder, prefill, platform: hostPlatform(), ...override, ...(provider ? { provider } : {}) });
     if (!launch) {
       this.error = `Couldn't build a launch command for ${choiceLabel(choice, provider)}.`;
       cx.notify();
@@ -1658,13 +1662,13 @@ export default class Agents extends View {
     });
     cx.notify();
     cx.spawn(async (cx) => {
-      if (!shellAsked && window()?.platform !== "windows") {
+      if (!shellAsked && hostPlatform() !== "windows") {
         shellAsked = true;
         try { const r = await exec("sh", ["-c", 'printf %s "$SHELL"']); if (r.code === 0 && r.stdout.trim().startsWith("/")) userShell = r.stdout.trim(); } catch { /* the default */ }
       }
       const taken = terminals().filter((x) => x.state === "live").map((x) => x.name).filter(Boolean);
       const launch = secondOpinionLaunch(choice, f, this.hoText.value(), shared("workspaces.launcher") === true,
-        { folder, platform: window()?.platform, shell: userShell, taken, ...override, ...(provider ? { provider } : {}) });
+        { folder, platform: hostPlatform(), shell: userShell, taken, ...override, ...(provider ? { provider } : {}) });
       if (ask !== this.soAsk) return;
       if (!launch) {
         this.busy = false;
@@ -2176,7 +2180,7 @@ export default class Agents extends View {
     // Its numbers (as a top row's, statLine) on a second line, when there are any.
     const stat = numbersOn() ? this.stats[k.address] : null;
     const subName = k.name || k.template || k.program?.name || k.address;
-    const mark = k.address.includes("/") ? null : accountMark(menuKind(k.app ?? k.agent, k.program?.key), this.accountsOn?.[k.address], this.accounts);
+    const mark = k.address.includes("/") ? null : accountMark(menuKind(k.app ?? k.agent, k.program?.key), this.accountsOn?.[k.address], this.accounts, this.stats?.[k.address]);
     const nameEl = div().id(`sub-name-${k.address}`).flex_1().min_w(0).truncate().text_color(on ? t.foreground : t.muted)
       .when(this.tipOff !== `sub-${k.address}`, (el) => el.tooltip(subName)).child(subName); // not under its own menu
     return h_flex()
@@ -2327,7 +2331,7 @@ export default class Agents extends View {
       // An agent on another machine (`vps/t7`) says which.
       const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
       // One on an account that isn't its agent's default says which (acctfacts.js accountMark()).
-      const mark = machine ? null : accountMark(menuKind(a.app ?? a.agent, a.program?.key), this.accountsOn?.[a.address], this.accounts);
+      const mark = machine ? null : accountMark(menuKind(a.app ?? a.agent, a.program?.key), this.accountsOn?.[a.address], this.accounts, this.stats?.[a.address]);
       if (collapsed) {
         return this.quietTip(h_flex()
           .id(`ag-${a.address}`)

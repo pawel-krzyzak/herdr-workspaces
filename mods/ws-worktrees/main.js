@@ -38,8 +38,7 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
 import { spaces, panes, terminals, agents, knownAgents, hc, run, theme, settings, shared, setShared, props, openOverlay, closeOverlay, home, readTextFile, writeTextFile, notify, checking, window } from "herdr";
-import { exec } from "./posix.js";
-import * as fs from "fs/promises";
+import { exec, hostPlatform, fs } from "./posix.js";
 import { parseList, parseRefs, parsePrs, kindOf, labelOf, finished, ago, inside, unsaved, dotTip, removeLabel, removeReserve, readAgo, readAgain, opensLink, repoInfo, repoName, lockedReason,
   baseOf, fetchDue, behindChip, baseShort, updateButton, DIRTY_WHY, firstLine, mergeOutcome, unmergedOf, conflictTip, failLine, conflictStale } from "./facts.js";
 import { loadScripts, saveScripts, allowScripts, runScript, markSetUp } from "./treescripts.js";
@@ -512,7 +511,7 @@ export default class Worktrees extends View {
             action: { name: "agent.focus", args: { terminal: plan.send } } });
         } else {
           const launch = startPlan({ def, presets: presetsOf(shared("workspaces.presets"), def?.id) ?? [], known: await knownAgents().catch(() => []),
-            text, launcher: shared("workspaces.launcher") === true, platform: window()?.platform });
+            text, launcher: shared("workspaces.launcher") === true, platform: hostPlatform() });
           const task = launch.task ? { task: launch.task } : {};
           const space = on?.spaces?.[0] ?? null;
           const tab = `Merge ${name}`;

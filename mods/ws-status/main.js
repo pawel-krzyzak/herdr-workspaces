@@ -59,9 +59,8 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { spaces, agents, theme, run, window, keys, home, appHome, shared, setShared, props, openOverlay, closeOverlay, checking, readTextFile, writeTextFile, notify, settings } from "herdr";
-import { exec } from "./posix.js";
-import * as fs from "fs/promises";
-import { claudeReportRows, agyReportRows, codexReportRows, codexRolloutRows, claudeStatusRows, barPlans, canTurnOff, customizeRows, planOn, unitOn, usageUnits, panelBlocks, barText, subBarText, hoverLines, resetsText, agoText, staleOf, followFeature, firstWaiting, isWarm, defaultAccounts, envArgs, accountLabel, pendingText } from "./usagefacts.js";
+import { exec, fs } from "./posix.js";
+import { claudeReportRows, agyReportRows, codexReportRows, codexRolloutRows, claudeStatusRows, barPlans, canTurnOff, customizeRows, planOn, unitOn, usageUnits, panelBlocks, barText, subBarText, hoverLines, resetsText, agoText, staleOf, followFeature, firstWaiting, isWarm, defaultAccounts, planAccounts, otherAccounts, envArgs, accountLabel, pendingText } from "./usagefacts.js";
 import { SETTINGS_FILE, parseSettings, featureOn, withUsageSetting } from "./settingsfacts.js";
 
 // The plans the bar shows, in its order: how to ask each agent for its usage without
@@ -218,7 +217,7 @@ export default class WorkspaceStatus extends View {
     this.asked = shared("workspaces.usage.ask")?.at ?? 0;
     this.away = {}; // plan -> when its agent last said it isn't signed in
     this.accounts = null; // plan -> the account it's asked on (null until accounts.json is read)
-    this.accountsSeen = undefined; // accounts.json's text when last read
+    this.accountsSeen = undefined; // accounts.json's text and the shown workspace's accounts when last read
     // Plan usage on or off (null until the settings file is read), and the shared switch last seen.
     this.usageOn = null;
     this.heard = undefined;
@@ -257,18 +256,21 @@ export default class WorkspaceStatus extends View {
     if (next) cx.spawn(async () => { await this.readStatusLines(); await this.readCodexRollout(); await this.readUsage(); });
   }
 
-  // ~/.herdr/accounts.json read again when it changed: a plan whose default account isn't the one
-  // its numbers are from loses them and is asked again at once (on the first read: numbers another
-  // copy published for a different account).
+  // ~/.herdr/accounts.json read again when it changed, or another workspace shown: each plan is read on
+  // the shown workspace's own account, else its agent's default (planAccounts()). A plan whose account
+  // isn't the one its numbers are from loses them and is asked again at once (on the first read: numbers
+  // another copy published for a different account).
   async followAccounts() {
     if (this.accountsBusy) return;
     this.accountsBusy = true;
     try {
       // Herdr's fs has no stat: the file (a few hundred bytes) is read and compared as text.
       const text = await fs.readFile(ACCOUNTS_FILE(), "utf8").catch(() => null);
-      if (this.accounts && text === this.accountsSeen) return;
-      this.accountsSeen = text;
-      const now = defaultAccounts(text, PLANS.map((p) => p.key));
+      const shownWs = (shared("workspaces.defs") ?? []).find((d) => d.id === shared("workspaces.active"))?.accounts ?? null;
+      const seen = JSON.stringify([text, shownWs]);
+      if (this.accounts && seen === this.accountsSeen) return;
+      this.accountsSeen = seen;
+      const now = planAccounts(text, shownWs, PLANS.map((p) => p.key));
       const first = !this.accounts;
       const moved = PLANS.map((p) => p.key).filter((k) => (first ? (this.data[k]?.account ?? "main") : this.accounts[k]) !== now[k]);
       this.accounts = now;
@@ -340,12 +342,33 @@ export default class WorkspaceStatus extends View {
         else if (this.data[p.key]?.rows?.length) this.publish(p.key, { ...this.data[p.key], tried: now, away: signedOut(r) });
         else if (this.data[p.key]) this.failed(p.key, signedOut(r) ? "signedout" : "error");
       }));
+      await this.readOtherAccounts(only);
     } finally {
       this.usageBusy = false;
     }
     const next = this.queued;
     this.queued = null;
     if (next) await this.readUsage(next.refresh, next.only);
+  }
+
+  // The panel's other Claude accounts (every stored one but the plan's own, main and folders of their
+  // own included), each asked as the plan is, one after another, in the same 10-minute round
+  // (shared workspaces.usage.others: { claude: [{ id, label, rows, at, failed }] }).
+  async readOtherAccounts(only) {
+    if (only && !only.includes("claude")) return;
+    const text = await fs.readFile(ACCOUNTS_FILE(), "utf8").catch(() => null);
+    const cache = await fs.readFile(ACCOUNTS_CACHE(), "utf8").catch(() => null);
+    const plan = PLANS.find((p) => p.key === "claude");
+    const was = shared("workspaces.usage.others")?.claude ?? [];
+    const out = [];
+    for (const a of otherAccounts(text, cache, "claude", this.accounts?.claude ?? "main")) {
+      const env = await accountEnv("claude", a.id);
+      const r = env ? await ask(plan.bin, plan.args, plan.script, env) : null;
+      const rows = r?.code === 0 ? plan.parse(r.stdout) : null;
+      const old = was.find((x) => x.id === a.id);
+      out.push(rows?.length ? { ...a, rows, at: Date.now() } : { ...a, rows: old?.rows ?? null, at: old?.at ?? null, failed: !env ? "error" : signedOut(r) ? "signedout" : "error" });
+    }
+    setShared("workspaces.usage.others", { ...(shared("workspaces.usage.others") ?? {}), claude: out });
   }
 
   // Until Claude's /usage has answered (or when it can't): the 5-hour window and the
@@ -491,7 +514,19 @@ export default class WorkspaceStatus extends View {
       .when(all.length > 0, (el) => el.child(v_flex().id("usage-list").gap(12)
         .when(this.room() > 0, (l) => l.max_h(this.room()).overflow_y_scrollbar())
         .when(customizing, (l) => l.child(this.customize(t, plans, prefs)))
-        .when(!customizing, (l) => l.children(all.map((p, i) => (p.pending ? this.pendingBlock(t, p, i) : this.planBlock(t, p, i, prefs, plans)))))));
+        .when(!customizing, (l) => l.children(all.map((p, i) => (p.pending ? this.pendingBlock(t, p, i) : this.planBlock(t, p, i, prefs, plans))))
+          .child(this.othersBlock(t)))));
+  }
+
+  // The other Claude accounts (readOtherAccounts()): a line each, as the bar's hover says it.
+  othersBlock(t) {
+    const others = shared("workspaces.usage.others")?.claude ?? [];
+    if (!others.length) return div();
+    return v_flex().gap(4).pt(12).border_t(1).border_color(t.border)
+      .child(div().text_size(11).text_color(t.muted).child("Other Claude accounts"))
+      .children(others.map((o) => div().text_size(11.5).text_color(o.rows?.length ? t.foreground : t.dim)
+        .child(o.rows?.length ? `${hoverLines(o.label, o.rows).join("; ")}${o.failed ? " (old)" : ""}`
+          : o.failed === "signedout" ? `${o.label}: not signed in` : `${o.label}: couldn't read its usage`)));
   }
 
   // The list's most height in the panel: the room above the bar (props' room, from the click), less

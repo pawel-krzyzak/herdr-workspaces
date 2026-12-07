@@ -324,11 +324,19 @@ export function shellWords(text) {
 // The command that continues a conversation: how it was started when the launcher
 // noted that (a preset keeps its model, its permissions and its instructions), else
 // the agent's run command from Herdr's programs table, then the agent's resume words.
+// A Claude conversation found in an account's own folder (scan.js: `account`, `claudeDir`) goes on
+// there: the launcher's --account when it starts through the launcher and its note named none, else
+// CLAUDE_CONFIG_DIR set for the bare agent.
 export function resumeArgv(session, run) {
   const p = PROVIDERS[session.provider];
   if (!p) return null;
   const noted = session.words ? shellWords(session.words) : null;
-  const base = noted?.length > 1 && noted[0].split("/").pop() === "herdr-ws-agent" ? noted : run?.length ? run : [p.program];
+  let base = noted?.length > 1 && noted[0].split("/").pop() === "herdr-ws-agent" ? noted : run?.length ? run : [p.program];
+  if (session.provider === "claude" && session.account && !base.includes("--account")) {
+    const at = base.findIndex((w) => w.split("/").pop() === "herdr-ws-agent");
+    if (at >= 0) base = [...base.slice(0, at + 1), "--account", session.account, ...base.slice(at + 1)];
+    else if (session.claudeDir) base = ["env", `CLAUDE_CONFIG_DIR=${session.claudeDir}`, ...base];
+  }
   return [...base, ...p.resume(session)];
 }
 

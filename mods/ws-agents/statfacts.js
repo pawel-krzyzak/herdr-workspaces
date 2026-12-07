@@ -343,3 +343,37 @@ export function sameTitles(a, b) {
   const kx = Object.keys(x);
   return kx.length === Object.keys(y).length && kx.every((k) => Object.prototype.hasOwnProperty.call(y, k) && x[k] === y[k]);
 }
+
+// --- Which Claude folder an agent runs in ---
+
+// A variable from a process's environment as /proc/<pid>/environ has it (NUL-separated NAME=value),
+// or null.
+export function environValue(text, name) {
+  for (const kv of String(text ?? "").split("\0")) if (kv.startsWith(`${name}=`)) return kv.slice(name.length + 1) || null;
+  return null;
+}
+
+// The Claude folder an agent of this computer runs in, and the account that is: the process's own
+// CLAUDE_CONFIG_DIR first (a `claude-work`-style wrapper started outside the launcher has one too),
+// else the launcher's account note (its id), else ~/.claude (main). store: ~/.herdr/accounts.json
+// as read (any shape). { dir, account: id or null (a folder no account names), word: what the row
+// says for it (null for main; else the account's name, else the folder's name) }.
+export function claudeDirOf({ environDir = null, noteId = null, store = null, home = "" } = {}) {
+  const strip = (p) => String(p).replace(/(.)\/+$/, "$1");
+  const expand = (d) => strip(String(d).replace(/^~(?=\/)/, home));
+  const accounts = Array.isArray(store?.claude?.accounts) ? store.claude.accounts.filter((a) => typeof a?.id === "string") : [];
+  const dirOf = (id) => {
+    if (!id || id === "main") return `${home}/.claude`;
+    const a = accounts.find((x) => x.id === id);
+    return a && typeof a.dir === "string" && /^(\/|~\/)/.test(a.dir) ? expand(a.dir) : `${home}/.herdr/accounts/claude/${id}`;
+  };
+  const nameOf = (id, dir) => accounts.find((x) => x.id === id)?.name || (dir ? dir.split("/").pop() : id);
+  if (environDir) {
+    const dir = strip(environDir);
+    if (dir === `${home}/.claude`) return { dir, account: "main", word: null };
+    const a = accounts.find((x) => x.id !== "main" && dirOf(x.id) === dir);
+    return a ? { dir, account: a.id, word: nameOf(a.id, typeof a.dir === "string" ? dir : null) } : { dir, account: null, word: dir.split("/").pop() };
+  }
+  if (noteId && noteId !== "main") return { dir: dirOf(noteId), account: noteId, word: nameOf(noteId, accounts.find((x) => x.id === noteId)?.dir ? dirOf(noteId) : null) };
+  return { dir: `${home}/.claude`, account: "main", word: null };
+}

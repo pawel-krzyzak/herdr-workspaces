@@ -48,6 +48,8 @@ import { DRAG, BOUNDS, MOVE, toBox, toPoint, boxChanged, farEnough, nextBounds, 
 import { pickerModel, pickerRows, pickerHeight, moveSel, numberRow, movableTabs, programOf, wrapAgentArgv, VIEWS } from "./splitfacts.js";
 import { HIDDEN, hiddenFile, parseHidden, shownAgents } from "./hidefacts.js";
 import { paneTitle, titleTip, statOf, statParts, partsWidth, statStep, titleCut, fullnessKey, HEAD, TITLE_MAX, STAT_TEXT, STAT_GAP, METER_W } from "./headfacts.js";
+// The system this computer's commands run on: Herdr's WSL mode runs them in the distro (posix.js' hostPlatform).
+const hostPlatform = () => (window()?.platform === "windows" && settings()?.wsl ? "linux" : window()?.platform);
 
 // The picker open ({ overlay, which: "<pane>:<direction>", at }) or just closed ({ overlay: null, which, closedAt }).
 const PANE_MENU = "workspaces.pane.menu";
@@ -189,7 +191,7 @@ export default class Pane extends View {
       });
       return;
     }
-    if (checking() || shellAsked || window()?.platform === "windows") return;
+    if (checking() || shellAsked || hostPlatform() === "windows") return;
     shellAsked = true;
     cx.spawn(async () => {
       try { const r = await exec("sh", ["-c", 'printf %s "$SHELL"']); if (r.code === 0 && r.stdout.trim().startsWith("/")) userShell = r.stdout.trim(); } catch { /* the default */ }
@@ -413,7 +415,7 @@ export default class Pane extends View {
       const direction = pk.direction, pane = pk.pane;
       if (r.kind === "terminal") run("pane.split", { direction, pane });
       else if (r.kind === "view") askView({ key: r.key, beside: true, targetPane: pane, direction });
-      else if (r.kind === "agent") run("pane.split", { direction, pane, argv: wrapAgentArgv(r.agent.run, { platform: window()?.platform ?? "macos", machine: space?.machine ?? null, shell: userShell }) });
+      else if (r.kind === "agent") run("pane.split", { direction, pane, argv: wrapAgentArgv(r.agent.run, { platform: hostPlatform() ?? "macos", machine: space?.machine ?? null, shell: userShell }) });
       else if (r.kind === "preset") openOverlay({ mod: "ws-presets", kind: "dialog", modal: true, width: 560, height: 430, props: { start: r.preset.name, workspace: ws?.id ?? null, split: { pane, direction } } });
       else if (r.kind === "tab") askMove({ terminal: r.tab.terminal, place: "beside", pane, edge: edgeOf(direction), name: r.tab.name ?? null });
     };

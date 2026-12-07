@@ -4,8 +4,7 @@
 
 import { blockOn } from "./specfacts.js";
 import { home, readTextFile, window, shared } from "herdr";
-import { exec } from "./posix.js";
-import * as fs from "fs/promises";
+import { exec, hostPlatform, fs } from "./posix.js";
 import { readOrder, sortDefs } from "./arrange.js";
 
 export const dir = () => `${home()}/.herdr/workspaces`;
@@ -99,6 +98,10 @@ export async function loadDefs(saved) {
         // herdr-ws-spec status names). What the block says, the view asks herdr-ws-spec.
         // Off with the block kept ("on": false) counts as off, by the command's own rule (specfacts blockOn).
         specs: blockOn(c),
+        // Its own account per agent ("accounts": { "claude": "<id>" }), which the launcher starts on
+        // when a start names none (pinfacts.js workspaceAccount).
+        accounts: c.accounts && typeof c.accounts === "object" && !Array.isArray(c.accounts)
+          ? Object.fromEntries(Object.entries(c.accounts).filter(([k, v]) => /^[a-z]+$/.test(k) && typeof v === "string").map(([k, v]) => [k, v.trim().slice(0, 32)])) : null,
       });
     } catch (e) {
       defs.push({ id, dir: at, name: id, color: null, root: "", folders: [], children: [], instructions: "", error: String(e?.message ?? e) });
@@ -108,7 +111,7 @@ export async function loadDefs(saved) {
   // is /private/tmp): terminals report the real path. `real`: path -> real path.
   const paths = [...new Set(defs.flatMap((d) => [d.root, ...d.folders]).filter(Boolean))];
   let real = {};
-  if (paths.length && window()?.platform !== "windows") {
+  if (paths.length && hostPlatform() !== "windows") {
     try {
       const r = await exec("sh", ["-c", 'for p; do (cd "$p" 2>/dev/null && pwd -P) || printf "%s\\n" "$p"; done', "sh", ...paths]);
       const out = r.stdout.split("\n");
@@ -128,7 +131,7 @@ export async function loadDefs(saved) {
 // shell line, values taken as written), instructions as the body.
 // `account: <id>` (optional) pins the account it starts on (pinfacts.js).
 // herdr-core's own folder (templates, config.toml): %APPDATA%\herdr-core on Windows.
-const coreDir = () => window()?.platform === "windows" ? `${home()}/AppData/Roaming/herdr-core` : `${home()}/.config/herdr-core`;
+const coreDir = () => hostPlatform() === "windows" ? `${home()}/AppData/Roaming/herdr-core` : `${home()}/.config/herdr-core`;
 export const templatesDir = () => `${coreDir()}/templates`;
 
 export function parsePreset(name, file, text, scope) {
@@ -217,6 +220,6 @@ export function withTask(argv, task) {
   let i = argv[0] === "env" ? 1 : 0;
   while (argv[i] && /^[A-Za-z_][A-Za-z0-9_]*=/.test(argv[i])) i++;
   if (!task || base(argv[i] ?? "") !== "herdr-ws-agent") return { argv, task };
-  const t = window()?.platform === "windows" ? String(task).replace(/\r\n?|\n/g, "\u2028") : task;
+  const t = hostPlatform() === "windows" ? String(task).replace(/\r\n?|\n/g, "\u2028") : task;
   return { argv: [...argv.slice(0, i + 1), "--task", t, ...argv.slice(i + 1)], task: "" };
 }

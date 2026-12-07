@@ -142,9 +142,15 @@ export function rolloutIn(lsof) {
 }
 
 // The row's mark: the account's label when the agent isn't on its kind's default, else
-// null (nothing to say). An agent with no note is on main.
-export function accountMark(kind, note, list) {
+// null (nothing to say). An agent with no note is on main, unless its own records say
+// otherwise (stat: stats.js's facts for a Claude, from the process's CLAUDE_CONFIG_DIR: `account`,
+// the id that folder is, or null for a folder no account names, then its `accountWord`).
+export function accountMark(kind, note, list, stat = null) {
   if (!ACCOUNT_KINDS.has(kind)) return null;
+  if (!onNote(note) && stat && "account" in stat) {
+    if (stat.account === null) return stat.accountWord || null;
+    if (stat.account !== "main") note = `${kind} ${stat.account}`;
+  }
   const accts = kindAccounts(list, kind);
   if (accts.length < 2) return null;
   const cur = currentAccount(kind, note);

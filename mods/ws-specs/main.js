@@ -46,13 +46,12 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
 import { theme, settings, shared, setShared, props, home, appHome, watchFolder, readTextFile, notify, checking, window, openOverlay, closeOverlay, panes, terminals, agents, run } from "herdr";
-import * as fsp from "fs/promises";
+import { fs as fsp, exec } from "./posix.js";
 // Build slices… counts as the board's own button does: boardplan.js and what it imports (buildfacts.js,
 // parentfacts.js, idfacts.js) are byte copies of ws-board's, checked by the sync script.
 import { cardFromText, specBuildFor, specInfoFrom, boardOf } from "./boardplan.js";
 import { openFloating } from "./floatfile.js";
 import { FLOAT_STAMPS, stampsSeen, stampsStart } from "./floatfacts.js";
-import { exec } from "./posix.js";
 import { renderDialog, initDialog, openRecord, openReplace, openAsk, AgentPicker, BuildPicker } from "./dialogs.js";
 import { startFind, startCovers } from "./launch.js";
 // The Specs and Docs tabs' dialogs and launches (Start a spec, Ask for changes on a spec, Add

@@ -81,6 +81,36 @@ export function rowsOf(list) {
 // Add account's choices: the agents installed (true), or not looked at yet (null).
 export const addChoices = (list) => groupsOf(list).map((g) => ({ agent: g.agent, title: g.title, icon: g.icon }));
 
+// --- An existing folder as an account (herdr-ws-account existing) ---
+
+// Add account's second group: an existing Claude or Codex folder (a setup kept elsewhere: its own
+// sign-in, settings, hooks), for each of those two that's installed. prefill: what its path box starts with.
+const EXISTING = { claude: "~/.claude-", codex: "~/.codex-" };
+export const existingChoices = (list) => groupsOf(list).filter((g) => EXISTING[g.agent])
+  .map((g) => ({ agent: g.agent, title: `Existing ${g.title} folder…`, icon: g.icon, prefill: EXISTING[g.agent] }));
+
+// A path picked by the system's folder picker as the agent's machine names it: home's part as ~.
+export const tildePath = (p, home) => (home && (p === home || String(p).startsWith(`${home}/`)) ? `~${String(p).slice(home.length)}` : String(p));
+// Whether a picked path is Windows' (a drive or \\wsl.localhost\…): in Herdr's WSL mode it's turned
+// into the distro's with `wslpath -u`.
+export const windowsPath = (p) => /^[A-Za-z]:[\\/]/.test(String(p ?? "")) || /^\\\\/.test(String(p ?? ""));
+
+// What's wrong with the typed folder before it's sent, or null. The CLI checks the rest (that it's
+// there, a folder, and not the agent's own).
+export function existingProblem(path) {
+  const p = String(path ?? "").trim();
+  if (!p || p === "~/" || /^~\/\.(claude|codex)-$/.test(p)) return "Type the folder's path, or Browse… for it.";
+  if (!/^(\/|~\/)/.test(p)) return "Use a full path: /… or ~/…";
+  if (/(^|\/)\.\.(\/|$)/.test(p)) return "Use the folder's own path, without ..";
+  return null;
+}
+
+// herdr-ws-account's arguments for Add: the path as typed (~ kept), the name when one was given.
+export function existingArgs(agent, path, name) {
+  const n = String(name ?? "").trim();
+  return ["existing", agent, String(path ?? "").trim().replace(/(.)\/+$/, "$1"), ...(n ? ["--name", n.slice(0, 60)] : [])];
+}
+
 // Used share's tone, as the status bar's: 85% and up red, 70% and up amber.
 export const toneOf = (pct) => (pct >= 85 ? "bad" : pct >= 70 ? "warn" : "");
 

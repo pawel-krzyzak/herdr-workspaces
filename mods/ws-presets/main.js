@@ -28,14 +28,14 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextareaState, Textarea, Popup, ScrollHandle } from "gpui-base";
 import { theme, shared, setShared, props, openOverlay, closeOverlay, home, appHome, checking, readTextFile, writeTextFile, notify, spaces, panes, focused, window, knownAgents } from "herdr";
-import { exec } from "./posix.js";
-import { ACCOUNT_AGENTS, accountValue, accountChoices, showAccounts } from "./pinfacts.js";
+import { exec, hostPlatform } from "./posix.js";
+import { ACCOUNT_AGENTS, accountValue, accountChoices, showAccounts, workspaceAccount } from "./pinfacts.js";
 import { KNOBS, words, joinWords, programOf, flagValue, configValue, withFlag, withEffort, swapProgram, configModels, listable, keptModels, listModels, shownModels, SHORT_LIST, typeahead, markSegments } from "./knobs.js";
 // The system's trash by its name: the Recycle Bin on Windows, the Trash elsewhere.
-const trashName = () => (window()?.platform === "windows" ? "Recycle Bin" : "Trash");
+const trashName = () => (hostPlatform() === "windows" ? "Recycle Bin" : "Trash");
 
 // herdr-core's own folder (templates, config.toml): %APPDATA%\herdr-core on Windows.
-const coreDir = () => window()?.platform === "windows" ? `${home()}/AppData/Roaming/herdr-core` : `${home()}/.config/herdr-core`;
+const coreDir = () => hostPlatform() === "windows" ? `${home()}/AppData/Roaming/herdr-core` : `${home()}/.config/herdr-core`;
 const templatesDir = () => `${coreDir()}/templates`;
 const modKey = () => (window()?.platform === "macos" ? "⌘" : "Ctrl+");
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -674,7 +674,9 @@ export default class Presets extends View {
     // Account (pinfacts.js): through the launcher only, which is what starts an agent on an account.
     const acctAgent = launcher && ACCOUNT_AGENTS.includes(program) ? program : null;
     const acctListed = acctAgent ? this.accounts?.[acctAgent] ?? null : null;
-    const acctChoices = acctAgent ? accountChoices(acctListed, acctAgent, this.accountIn) : [];
+    // A workspace's preset starts in that workspace: Default is its account when it names one.
+    const wsAcct = acctAgent && this.sel?.scope === "workspace" ? workspaceAccount(this.def(), acctAgent) : "";
+    const acctChoices = acctAgent ? accountChoices(acctListed, acctAgent, this.accountIn, { inherited: wsAcct }) : [];
     const acctShown = Boolean(this.accountIn) || (Boolean(acctAgent) && showAccounts(acctListed, this.accountIn));
     const agentIcon = (a) => !a.icon ? svg("mods/workspace-chrome/terminal.svg").size(13).flex_none().text_color(t.muted)
       : (a.tint ? svg(a.icon).text_color(t.foreground) : image(a.icon)).size(13).flex_none().rounded(3);

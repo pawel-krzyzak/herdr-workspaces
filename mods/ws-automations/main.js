@@ -48,18 +48,17 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextareaState, Textarea, Popup, ScrollHandle } from "gpui-base";
 import { theme, shared, setShared, props, closeOverlay, home, appHome, checking, readTextFile, writeTextFile, notify, agents, terminals, run, knownAgents, window } from "herdr";
-import { exec } from "./posix.js";
+import { exec, hostPlatform, fs } from "./posix.js";
 import { parseWhen, describe, nextAt, shortTime } from "./when.js";
 import { KNOBS, words, programOf, knobsIn, configModels, listable, keptModels, listModels, shownModels, knobsText, SHORT_LIST, typeahead, markSegments } from "./knobs.js";
 import { runCheck, runShellScript, checkEnv } from "./check.js";
 import { splitFront, fieldValue, withFrontFields, normCheck, normScript, parseDuration, formatDuration, effectiveTimeout, effectiveNotify, SHELLS } from "./autofacts.js";
 import { DRAFTER_NAMES, DRAFT_MODEL, DRAFT_TIMEOUT, SCHEMA, GUIDE, buildDraftCommand, parseDraftOutput, pickDrafters } from "./drafter.js";
 import { automationSetting, parseSettings, SETTINGS_FILE, platformWords, featureOn } from "./settingsfacts.js";
-import { accountAgent, accountValue, accountChoices, showAccounts } from "./pinfacts.js";
+import { accountAgent, accountValue, accountChoices, showAccounts, workspaceAccount } from "./pinfacts.js";
 import { lookWord, noOutcome, soonAfter, tryLimit, scriptStops, followersLine, allowAsk, allowParts, carrySource, staleParts } from "./lookfacts.js";
-import * as fs from "fs/promises";
 // The system's trash by its name: the Recycle Bin on Windows, the Trash elsewhere.
-const trashName = () => (window()?.platform === "windows" ? "Recycle Bin" : "Trash");
+const trashName = () => (hostPlatform() === "windows" ? "Recycle Bin" : "Trash");
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 // The first Esc or × with something typed or changed and not saved says this (in `working`); a second Esc or × closes.
@@ -1685,10 +1684,11 @@ export default class Automations extends View {
     const { shown: shownList, more: moreModels } = shownModels(models, this.modelIn.value(), c.model || own.model);
     this.findModels = models;
     const model = c.model || own.model, effort = knobs?.effort ? c.effort || own.effort : null;
-    // The account it starts on (pinfacts.js): its own, else its preset's, else the agent's default.
+    // The account it starts on (pinfacts.js): its own, else its preset's, else its workspace's, else the agent's default.
     const acctAgent = shell ? null : accountAgent(program);
     const acctListed = acctAgent ? this.accounts?.[acctAgent] ?? null : null;
-    const acctChoices = acctAgent ? accountChoices(acctListed, acctAgent, c.account, { inherited: cmd.preset?.account ?? "" }) : [];
+    const acctInherited = cmd.preset?.account || (acctAgent && this.sel?.scope !== "global" ? workspaceAccount(this.def(), acctAgent) : "") || "";
+    const acctChoices = acctAgent ? accountChoices(acctListed, acctAgent, c.account, { inherited: acctInherited }) : [];
     const acctChosen = acctChoices.find((x) => x.on && x.id) ?? null;
     const acctShown = !shell && (Boolean(c.account) || (Boolean(acctAgent) && showAccounts(acctListed, c.account)));
     const who = `${c.agent || (global ? "each board's agent" : boardAgent)}${cmd.preset && program && program !== cmd.name ? ` (${program})` : ""}`;

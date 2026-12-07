@@ -20,7 +20,11 @@
 // and for Claude its folder (`cwd`) and the launcher's note of how it was started
 // (`cmd`): the right-click menu forks, wipes and copies with them (menufacts.js).
 //
-// Claude Code: the status line file herdr-ws-statusline keeps
+// Claude Code: its folder first (statfacts.js claudeDirOf(): the process's CLAUDE_CONFIG_DIR from
+// /proc/<pid>/environ, else the launcher's account note ~/.herdr/accounts/on/<core>/<terminal>, else
+// ~/.claude), so a Claude on another account (a folder of its own included, started by a wrapper
+// outside the launcher too) is read from its own folder; `configDir`, `account` and `accountWord` say
+// which. Then the status line file herdr-ws-statusline keeps
 // (~/.herdr/agents/<core>/<terminal>.json), when it's the running session's; the
 // session itself from ~/.claude/sessions/<pid>.json, else from that file; and its
 // transcript, read on from where the last run stopped (kept in
@@ -29,13 +33,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { claudeScan, claudeStatus, claudeFacts, piFacts, agyScan, agyFacts, agyOwns, agyTitle, agyDirs } from "./statfacts.js";
+import { claudeScan, claudeStatus, claudeFacts, piFacts, agyScan, agyFacts, agyOwns, agyTitle, agyDirs, environValue, claudeDirOf } from "./statfacts.js";
 
 const HOME = process.env.HOME || "";
 const CORE = process.env.HC_SESSION || "default";
 const AGENTS = path.join(process.env.HERDR_WS_AGENTS_DIR || path.join(HOME, ".herdr", "agents"), CORE);
 const CACHE = path.join(HOME, ".herdr", "cache", "agentstats.json");
-const CLAUDE = process.env.CLAUDE_CONFIG_DIR || path.join(HOME, ".claude");
+const ON = path.join(HOME, ".herdr", "accounts", "on", CORE);
 const NOTES = path.join(process.env.HERDR_WS_RESUME_DIR || path.join(HOME, ".herdr", "resume"), CORE);
 const AGY = path.join(HOME, ".gemini", "antigravity-cli");
 const DAY = 86400000;
@@ -50,6 +54,7 @@ for (let i = 0; i < args.length; i++) {
 }
 
 const notes = [];
+let store = null; // ~/.herdr/accounts.json, read for the first Claude
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };
 const cache = readJson(CACHE) ?? {};
 cache.files ??= {};
@@ -78,8 +83,8 @@ for (const e of entries) {
   if (s.model && s.size) cache.sizes[s.model] = s.size;
 }
 
-// The transcript of a Claude session: where its status line said, else found by id.
-function transcriptOf(session, hint) {
+// The transcript of a Claude session: where its status line said, else found by id in its folder.
+function transcriptOf(session, hint, CLAUDE) {
   if (hint && hint.endsWith(`${session}.jsonl`) && fs.existsSync(hint)) return hint;
   const known = cache.where[session];
   if (known && fs.existsSync(known)) return known;
@@ -177,12 +182,18 @@ for (const w of wanted) {
   }
   if (w.app !== "claude") continue;
   try {
+    let environ = null, note = null;
+    if (w.pid) try { environ = fs.readFileSync(`/proc/${w.pid}/environ`, "latin1"); } catch { /* not Linux, or gone */ }
+    try { note = fs.readFileSync(path.join(ON, w.address), "utf8").split("\n")[0].match(/^claude ([A-Za-z0-9._-]+)\s*$/)?.[1] ?? null; } catch { /* started without the launcher */ }
+    store ??= readJson(path.join(HOME, ".herdr", "accounts.json")) ?? {};
+    const where = claudeDirOf({ environDir: environValue(environ, "CLAUDE_CONFIG_DIR"), noteId: note, store, home: HOME });
+    const CLAUDE = where.dir;
     const running = w.pid ? readJson(path.join(CLAUDE, "sessions", `${w.pid}.json`)) : null;
     let status = statuses.get(w.address) ?? null;
     const session = running?.sessionId ?? status?.session ?? null;
     // A status line of an earlier Claude in this terminal says nothing about this one.
     if (status && session && status.session !== session) status = null;
-    const file = session ? transcriptOf(session, status?.transcript) : null;
+    const file = session ? transcriptOf(session, status?.transcript, CLAUDE) : null;
     const scan = file ? scanned(file) : null;
     if (!status && !scan) continue;
     // For the menu: the transcript (Wipe), the folder it runs in and how the launcher
@@ -193,7 +204,7 @@ for (const w of wanted) {
       const at = fs.statSync(note).mtimeMs;
       if (!running?.startedAt || Math.abs(at - running.startedAt) < 5 * 60000) cmd = fs.readFileSync(note, "utf8").trim() || null;
     } catch { /* started without the launcher */ }
-    agents[w.address] = { ...claudeFacts(status, scan, cache.sizes), session, file, cwd: running?.cwd ?? null, cmd };
+    agents[w.address] = { ...claudeFacts(status, scan, cache.sizes), session, file, cwd: running?.cwd ?? null, cmd, configDir: CLAUDE, account: where.account, accountWord: where.word };
   } catch (e) {
     notes.push(`${w.address}: ${String(e?.message ?? e)}`);
   }

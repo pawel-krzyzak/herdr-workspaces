@@ -60,12 +60,12 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { spaces, panes, terminals, run, theme, shared, setShared, props, openOverlay, closeOverlay, home, appHome, notify, checking, knownAgents, readTextFile, window } from "herdr";
-import { exec } from "./posix.js";
+import { exec, hostPlatform } from "./posix.js";
 import { PROVIDERS, inWorkspace, whereOf, liveOf, openAt, keyOf, titleOf, matches, dayLabel, ago, span, modelLabel, resumeArgv, presetOf, tokens, compactionText, compactionsTip, runState, runTip, investigable, behindChip, autoChip, autoKeys, quietChip, onlyQuietLine, copyWords, pasteLine, agentLine, saidStart, runMatches, runSessions, clock, ranText, READS } from "./histfacts.js";
 import { forest, treeRows, foldClick, askedRow, chipText, kidNames, indent, historyMenu, wipeCheck, openWords, agyHold, wipeLooksAgain, tooSoon, manyStatus, wipeManyHeight, drawnSigs, sigsDiffer, holdState, liveUnder, helpersOf } from "./treefacts.js";
 import { menuHeight, wipeTargets, agyDir } from "./menufacts.js";
 // The system's trash by its name: the Recycle Bin on Windows, the Trash elsewhere.
-const trashName = () => (window()?.platform === "windows" ? "Recycle Bin" : "Trash");
+const trashName = () => (hostPlatform() === "windows" ? "Recycle Bin" : "Trash");
 
 const PALETTE = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
 const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
@@ -121,7 +121,8 @@ if command -v pbcopy >/dev/null 2>&1; then printf %s "$1" | pbcopy
 elif command -v wl-copy >/dev/null 2>&1; then printf %s "$1" | wl-copy >/dev/null 2>&1
 elif command -v xclip >/dev/null 2>&1; then printf %s "$1" | xclip -selection clipboard >/dev/null 2>&1
 elif command -v powershell >/dev/null 2>&1; then HERDR_CLIP=$1 powershell -NoProfile -NonInteractive -Command 'for ($i = 0; $i -lt 5; $i++) { try { Set-Clipboard -Value $env:HERDR_CLIP -ErrorAction Stop; exit 0 } catch { Start-Sleep -Milliseconds 150 } }; exit 1'
-else echo "no clipboard command (pbcopy, wl-copy, xclip, PowerShell)" >&2; exit 1; fi`;
+elif command -v clip.exe >/dev/null 2>&1; then printf %s "$1" | clip.exe
+else echo "no clipboard command (pbcopy, wl-copy, xclip, PowerShell, clip.exe)" >&2; exit 1; fi`;
 // When each given transcript was last written (seconds, a tab, the path), after
 // "now<tab><seconds>" on the same clock (GNU stat, else BSD's): the newest of it and, for
 // Claude, its <id>/subagents/*.jsonl (a sub-agent at work writes only there). A file that
@@ -1274,7 +1275,7 @@ export default class History extends View {
     const parent = s.parent ? this.rows.find((x) => keyOf(x) === s.parent) : null;
     const command = argv.map((w) => (quote(w) === w ? tilde(w) : quote(w))).join(" "); // as shown
     // What its Copy takes: the command after a cd to its folder, so it resumes wherever it's pasted.
-    const pasted = pasteLine(s.cwd, command, window()?.platform);
+    const pasted = pasteLine(s.cwd, command, hostPlatform());
     // Quiet bordered, as a run's buttons; `danger`: the text in the delete colour.
     // A tooltip stays up over what its button opened (Wipe…'s dialog): `tipOff` drops it from the
     // click until the pointer leaves the button.

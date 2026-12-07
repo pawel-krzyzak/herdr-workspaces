@@ -28,8 +28,7 @@
 // switcher's sidebar copy. tellfacts.js has the rules.
 
 import { agents, terminals, shared, readTextFile, writeTextFile, hc, notify, appHome } from "herdr";
-import { exec } from "./posix.js";
-import * as fs from "fs/promises";
+import { exec, fs } from "./posix.js";
 import {
   LOOK_MS, RESEND_MS, SETTLE_MS, CHANGED_KEY, parseLines, foldTold, byAgent, agentThere, isFree, createdOf, messagesOf,
   toldTitle, notedTitle, nobodyWhy, outcomeLine, appended, noteLine, messageOf, withNote, cardIdOf, oneLine,

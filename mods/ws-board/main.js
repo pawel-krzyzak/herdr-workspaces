@@ -72,8 +72,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextareaState, Textarea, ScrollHandle } from "gpui-base";
 import { spaces, panes, agents, terminals, run, theme, settings, shared, setShared, props, openOverlay, closeOverlay, window, home, appHome, watchFolder, readTextFile, writeTextFile, notify, knownAgents, checking } from "herdr";
-import { exec } from "./posix.js";
-import * as fs from "fs/promises";
+import { exec, hostPlatform, fs } from "./posix.js";
 import { setUp } from "./treescripts.js";
 import { programOf, startChoices, firstPick, overOf, whoStarts, firstMessage, columnWidth, WIDE_COLUMN, agentChips, folderChips, presetsOf } from "./startfacts.js";
 import { normShape, SHAPE_CHIPS, shapeNote, specGate, skillOk, readSpecShow, specLines, sliceRow, cardEndLine } from "./shapefacts.js";
@@ -94,7 +93,7 @@ import { refusal, barState, keptSelection, selectsOnClick, REFUSAL_MS, FLASH_MS 
 // Specs' Open on board: the card shown and its border lit for a moment (CARD_OPEN with mode "reveal").
 import { askStep, revealLit, revealTarget, cardIndex, listIndex, revealNeeds } from "./revealfacts.js";
 // The system's trash by its name: the Recycle Bin on Windows, the Trash elsewhere.
-const trashName = () => (window()?.platform === "windows" ? "Recycle Bin" : "Trash");
+const trashName = () => (hostPlatform() === "windows" ? "Recycle Bin" : "Trash");
 import {
   BOARD_QUERY, itemsQuery, parseBoard, repoOfRemote, shape, boardFrom, columnsOf, filterItems, reposOf, doneLike, shortRepo, refOf, whoOf,
   taskOf, takeColumn, taskBody, taskFields, withBoardLink, ago, ghError, ORDERS, sortItems, age, FRESH, keptText, keptBoard, cardPrs,
@@ -341,7 +340,7 @@ function withTask(argv, task) {
   let i = argv[0] === "env" ? 1 : 0;
   while (argv[i] && /^[A-Za-z_][A-Za-z0-9_]*=/.test(argv[i])) i++;
   if (!task || base(argv[i] ?? "") !== "herdr-ws-agent") return { argv, task };
-  const t = window()?.platform === "windows" ? String(task).replace(/\r\n?|\n/g, "\u2028") : task;
+  const t = hostPlatform() === "windows" ? String(task).replace(/\r\n?|\n/g, "\u2028") : task;
   return { argv: [...argv.slice(0, i + 1), "--task", t, ...argv.slice(i + 1)], task: "" };
 }
 

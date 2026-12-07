@@ -19,8 +19,7 @@
 // the workspace's documents folder.
 
 import { shared, setShared, readTextFile, home, appHome, window, knownAgents, spaces, pickFiles, notify } from "herdr";
-import { exec } from "./posix.js";
-import * as fs from "fs/promises";
+import { exec, hostPlatform, fs } from "./posix.js";
 import * as K from "./knobs.js";
 import { parsePrSetting } from "./prdrafter.js";
 import { buildSourceFrom } from "./buildfacts.js";
@@ -260,7 +259,7 @@ async function runPreset({ workspace, folder, name, task, pick, inTree = false, 
     const known = await knownAgents().catch(() => []);
     run = (known ?? []).find((a) => a.key === herdrKey(pick.agent))?.run ?? null;
   }
-  const plan = launchPlan({ preset, pick, run, launcher: shared("workspaces.launcher") === true, task, windows: window()?.platform === "windows" }, K);
+  const plan = launchPlan({ preset, pick, run, launcher: shared("workspaces.launcher") === true, task, windows: hostPlatform() === "windows" }, K);
   if (!plan) throw new Error(`The ${presetName} preset (${tilde(preset.file)}) has no command.`);
   const extra = plan.task ? { task: plan.task } : {};
   const space = inTree ? null : spaceAt(workspace, folder);
@@ -508,7 +507,7 @@ export async function addDocuments({ workspace, status = null, quiet = false, fi
   if (!folder) throw new Error(`${st.name || workspace} has no documents folder.`);
   const picked = Array.isArray(files) ? files : await pickFiles({ prompt: "Add", multiple: true });
   if (!picked || !picked.length) return null;
-  const windows = window()?.platform === "windows";
+  const windows = hostPlatform() === "windows";
   const run = async ([cmd, args]) => exec(cmd, args, { timeout: 60000 }).catch((e) => ({ code: 1, stdout: "", stderr: message(e) }));
   const made = await run(mkdirCommand(folder, windows));
   if (made.code !== 0) throw new Error(`Couldn't make ${tilde(folder)}: ${String(made.stderr ?? "").trim() || `exit ${made.code}`}`);

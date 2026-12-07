@@ -74,7 +74,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list, Popup, h_resizable, resizable_panel, ScrollHandle } from "gpui-base";
 import { spaces, panes, focused, readTextFile, watchFolder, theme, settings, props, shared, setShared, checking, machines, home, window, openOverlay } from "herdr";
-import { exec } from "./posix.js";
+import { exec, hostPlatform } from "./posix.js";
 import { locate, toRemember, placeKey } from "./follow.js";
 import { repoStatus, dueNow, statusRequest, settleRequest } from "./gitscan.js";
 import {
@@ -323,7 +323,7 @@ export default class Changes extends View {
   async scanNested(cwd, on) {
     const depth = maxScanDepth(cwd, on ? "" : home());
     // Windows: Git's sh scans in a tenth of PowerShell's time; PowerShell only when there's no sh.
-    const win = !on && window()?.platform === "windows";
+    const win = !on && hostPlatform() === "windows";
     const r = await exec("sh", ["-c", posixScanScript(), "ws-changes-scan", win ? String(cwd).replace(/\\/g, "/") : cwd, String(depth), String(MAX_REPOS), String(MAX_DIRS)], { on }).catch(() => null);
     if (!r && win) {
       const w = await exec("powershell", windowsScanArgs(cwd, depth), { on }).catch(() => ({ code: 1, stdout: "" }));
@@ -740,7 +740,7 @@ export default class Changes extends View {
     else if (id === "copy") {
       this.closeRowMenu();
       const p = `${this.root}/${f.path}`;
-      cx.write_to_clipboard(!this.on && window()?.platform === "windows" ? p.replace(/\//g, "\\") : p);
+      cx.write_to_clipboard(!this.on && hostPlatform() === "windows" ? p.replace(/\//g, "\\") : p);
     }
     else if (id === "discard") { this.rowMenu.askAt = Date.now(); }
     cx.notify();

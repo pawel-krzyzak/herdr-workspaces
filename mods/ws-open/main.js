@@ -23,7 +23,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { spaces, panes, focused, theme, settings, props, closeOverlay, shared, setShared, home, window, checking } from "herdr";
-import { exec } from "./posix.js";
+import { exec, hostPlatform } from "./posix.js";
 import { repoStatus } from "./gitscan.js";
 import { LIST_ALL_SH, LIST_CAP, parseListing, pushOpen, switcherAway, rankPaths, pathOrder, parseOpenQuery, hitRuns, fileKind, extOf } from "./filesfacts.js";
 import { ROOT_SH, PLAIN_SH, parseRoot, pickRoots, innerRoots, findArgs, noFolder, listFailed, buildItems, splitRow, cutDir, parseStatus, recentRows, changedRows, cutLine, underRoot } from "./openfacts.js";
@@ -82,7 +82,7 @@ export default class OpenFile extends View {
 
   // A path for this computer's Git sh on Windows ("C:/x", as Files does), else as it is.
   local(p) {
-    return !this.on && window()?.platform === "windows" ? String(p).replace(/\\/g, "/") : p;
+    return !this.on && hostPlatform() === "windows" ? String(p).replace(/\\/g, "/") : p;
   }
 
   shownSpace() {
@@ -218,7 +218,7 @@ export default class OpenFile extends View {
     if (switcherAway(shared("workspaces.switcher.alive"), Date.now())) { this.away = true; cx?.notify(); return; }
     const v = this.out, now = Date.now(), id = `${now}-open-${Math.random().toString(36).slice(2, 8)}`;
     // On Windows the path as Windows writes it, as a Cmd-click sends it.
-    const win = !this.on && window()?.platform === "windows", native = (p) => (win ? p.replace(/\//g, "\\") : p);
+    const win = !this.on && hostPlatform() === "windows", native = (p) => (win ? p.replace(/\//g, "\\") : p);
     setShared("workspaces.files.open", pushOpen(shared("workspaces.files.open"), {
       path: native(`${r.root}/${r.rel}`), isDir: false, line: v.line ?? null, col: v.col ?? null, on: this.on,
       space: this.space?.id ?? null, tab: this.tab, placement: "full", root: native(r.root),

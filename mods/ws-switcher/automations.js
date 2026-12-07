@@ -119,11 +119,11 @@
 // interval, GitHub's first look only notes what's there (featuregate.js).
 
 import { spaces, agents, terminals, focused, run, shared, setShared, home, appHome, readTextFile, writeTextFile, watchFolder, notify, knownAgents, window } from "herdr";
-import { exec } from "./posix.js";
-import * as fs from "fs/promises";
+import { exec, fs } from "./posix.js";
 import { parseWhen, describe, due, nextAt, shortTime } from "./when.js";
 import { withKnobs, programOf } from "./knobs.js";
-import { accountAgent, accountValue, accountError, throughLauncher, withAccount, preflight, holdAgain, confirmDue } from "./pinfacts.js";
+import { accountAgent, accountValue, accountError, throughLauncher, withAccount, preflight, holdAgain, confirmDue, accountsOf, workspaceAccount } from "./pinfacts.js";
+import { parseJsonc } from "./specfacts.js";
 import { runCheck, runShellScript, checkEnv, SCRIPT_MAX, secretArgv, toolFailure, secretProblem } from "./check.js";
 import { closeStep, helpersOf, lookingAt, providerOf, isTimedOut, countActive, terminalOf, withRemote } from "./runfacts.js";
 import {
@@ -1736,17 +1736,24 @@ export class Runner {
     const h = home();
     const read = async (f) => { try { return JSON.parse((await readTextFile(f)) ?? "null"); } catch { return null; } };
     const store = await read(`${h}/.herdr/accounts.json`);
+    // The workspace's own account, which the launcher starts on when nothing is pinned.
+    let workspace = "";
+    try { workspace = workspaceAccount({ accounts: parseJsonc((await readTextFile(`${h}/.herdr/workspaces/${ws}/workspace.jsonc`)) ?? "{}").accounts }, agent); } catch { /* none */ }
     let folders = null;
     try { folders = (await fs.readdir(`${h}/.herdr/accounts/${agent}`)).filter((n) => !n.startsWith(".")); } catch { /* not known: no evidence from folders */ }
+    // Accounts that are a folder of their own (`dir`): whether each folder is there.
+    const dirs = accountsOf(store, agent).dirs, expandDir = (d) => String(d).replace(/^~(?=\/)/, h);
+    const there = {};
+    for (const [id, d] of Object.entries(dirs)) there[id] = await fs.exists(expandDir(d)).catch(() => null);
     const codexFiles = async (id) => {
-      const dir = !id || id === "main" ? `${h}/.codex` : `${h}/.herdr/accounts/codex/${id}`;
+      const dir = !id || id === "main" ? `${h}/.codex` : dirs[id] ? expandDir(dirs[id]) : `${h}/.herdr/accounts/codex/${id}`;
       const config = await readTextFile(`${dir}/config.toml`).catch(() => null);
       return { authFile: await exists(`${dir}/auth.json`).catch(() => null), keyring: /^\s*cli_auth_credentials_store\s*=\s*"(keyring|auto)"/m.test(config ?? "") };
     };
     const look = async () => {
       const cache = await read(`${h}/.herdr/cache/accounts.json`);
-      let v = preflight({ agent, pinned, store, folders, cache, launcher });
-      if (agent === "codex" && !v.go && v.why === "signed_out" && v.confirm) v = preflight({ agent, pinned, store, folders, cache, launcher, codex: await codexFiles(v.account) });
+      let v = preflight({ agent, pinned, store, folders, cache, launcher, there, workspace });
+      if (agent === "codex" && !v.go && v.why === "signed_out" && v.confirm) v = preflight({ agent, pinned, store, folders, cache, launcher, there, workspace, codex: await codexFiles(v.id ?? v.account) });
       return v;
     };
     let v = await look();

@@ -1027,7 +1027,11 @@ with its own sign-in files; for Antigravity a home of its own with its own
 keychain, made and unlocked with macOS's `security`, and `gh` and git-over-https
 shims that use your real home), `~/.herdr/accounts/on/` (which account each
 terminal's agent runs on) and `~/.herdr/cache/accounts.json` (who each account is
-and its top limit; never a token); while a sign-in waits, its folder holds
+and its top limit; never a token). An account that is an existing folder of yours
+(`herdr-ws-account existing claude ~/.claude-work`) is only read (its `sessions/` and
+`projects/`) and passed as `CLAUDE_CONFIG_DIR` / `CODEX_HOME`, never written, linked or
+removed. The Agents list reads each Claude's `/proc/<pid>/environ` for its
+`CLAUDE_CONFIG_DIR`, and History reads every account's `projects/`; while a sign-in waits, its folder holds
 `.signin`, `.signin-url` (the link) and `.signin-ask`. It runs `claude auth
 status|login|logout`, `codex app-server`, `codex login|logout`, `agy -p /usage`
 (with a do-nothing browser shim) and agy in a herdr-core terminal of its own for

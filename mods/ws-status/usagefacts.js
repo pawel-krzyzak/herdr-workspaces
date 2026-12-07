@@ -541,6 +541,36 @@ export function defaultAccounts(text, keys = ["claude", "agy", "codex"]) {
   return Object.fromEntries(keys.map((k) => [k, typeof o?.[k]?.default === "string" && o[k].default ? o[k].default : "main"]));
 }
 
+// The account each plan is read on: the shown workspace's own for that agent ("accounts" in its
+// workspace.jsonc, as workspaces.defs keeps it) when the store has it, else the agent's default
+// (defaultAccounts()). wsAccounts: the shown workspace's `accounts` ({ claude: "2" }), or null.
+export function planAccounts(text, wsAccounts, keys = ["claude", "agy", "codex"]) {
+  const def = defaultAccounts(text, keys);
+  let o = null;
+  try { o = JSON.parse(text); } catch { /* none yet */ }
+  const has = (k, id) => id === "main" || (Array.isArray(o?.[k]?.accounts) && o[k].accounts.some((a) => a?.id === id));
+  return Object.fromEntries(keys.map((k) => {
+    const w = typeof wsAccounts?.[k] === "string" ? wsAccounts[k].trim() : "";
+    return [k, w && w !== "default" && has(k, w) ? w : def[k]];
+  }));
+}
+
+// The other accounts of an agent, for the panel's "Other accounts": every stored one but `shown`
+// (main included), in the store's order. [{ id, label }] (label: its name, else its email, else
+// its folder's name for a folder of its own, else "Claude account 2").
+export function otherAccounts(text, cacheText, agent, shown, title = "Claude") {
+  let o = null, c = null;
+  try { o = JSON.parse(text); } catch { /* none */ }
+  try { c = JSON.parse(cacheText); } catch { /* none */ }
+  const stored = Array.isArray(o?.[agent]?.accounts) ? o[agent].accounts.filter((a) => typeof a?.id === "string" && a.id) : [];
+  const all = [{ id: "main" }, ...stored.filter((a) => a.id !== "main")];
+  const name = (a) => (typeof a.name === "string" && a.name.trim()) || stored.find((x) => x.id === a.id && x.name)?.name;
+  return all.filter((a) => a.id !== shown).map((a) => ({
+    id: a.id,
+    label: name(a) || c?.[`${agent}:${a.id}`]?.email || (a.dir ? `${title} (${String(a.dir).replace(/\/+$/, "").split("/").pop()})` : a.id === "main" ? title : `${title} account ${a.id}`),
+  }));
+}
+
 // herdr-ws-account env's lines ("unset NAME", "set NAME VALUE") as env(1)'s arguments.
 export function envArgs(text) {
   const args = [];

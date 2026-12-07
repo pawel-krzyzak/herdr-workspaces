@@ -2,9 +2,11 @@
 // variables an agent starts under, which files an Antigravity shadow home shares, and the
 // usage each agent reports as one meter. No imports, so `node --test` can test it.
 //
-// An account is { id, name? }. "main" is the agent's own sign-in (~/.claude, ~/.codex, the
-// real HOME); any other id lives in ~/.herdr/accounts/<agent>/<id>/. One per agent is the
-// default: what new agents start on.
+// An account is { id, name?, dir? }. "main" is the agent's own sign-in (~/.claude, ~/.codex, the
+// real HOME); any other id lives in ~/.herdr/accounts/<agent>/<id>/, unless it names a folder of
+// its own (`dir`, Claude and Codex only): an existing setup used as it is (CLAUDE_CONFIG_DIR /
+// CODEX_HOME), which Herdr never makes, links, seeds or removes. One per agent is the default:
+// what new agents start on.
 
 export const AGENTS = ["claude", "codex", "agy"];
 export const TITLES = { claude: "Claude", codex: "Codex", agy: "Antigravity" };
@@ -13,6 +15,12 @@ export const MAIN = "main";
 // An id a folder can be named by: main, or 1-32 of a-z, 0-9, - and _.
 export const validId = (id) => id === MAIN || /^[a-z0-9][a-z0-9_-]{0,31}$/.test(String(id ?? ""));
 export const validAgent = (a) => AGENTS.includes(a);
+// Agents whose account may name a folder of its own (`dir`).
+export const DIR_AGENTS = ["claude", "codex"];
+// A folder an account may name: absolute or under ~, no "..", no line break.
+export const validDir = (d) => typeof d === "string" && /^(\/|~\/)/.test(d) && !/(^|\/)\.\.(\/|$)/.test(d) && !/[\n\r\0]/.test(d) && d.length <= 1024;
+// A dir with ~ as the home it stands for, no trailing slash.
+export const expandDir = (home, d) => String(d).replace(/^~(?=\/)/, home).replace(/(.)\/+$/, "$1");
 
 // The store as read (any shape, or null) plus the account folders found on disk
 // ({ claude: ["2"], … }), as { claude: { default, accounts: [{ id, name? }] }, … }:
@@ -28,12 +36,15 @@ export function normalize(raw, found = {}) {
       const id = String(a?.id ?? "");
       if (!validId(id)) return;
       const name = typeof a?.name === "string" && a.name.trim() ? a.name.trim().slice(0, 60) : null;
+      const dir = id !== MAIN && DIR_AGENTS.includes(agent) && validDir(a?.dir) ? a.dir : null;
       if (seen.has(id)) {
-        if (name) accounts.find((x) => x.id === id).name = name;
+        const had = accounts.find((x) => x.id === id);
+        if (name) had.name = name;
+        if (dir) had.dir = dir;
         return;
       }
       seen.add(id);
-      accounts.push(name ? { id, name } : { id });
+      accounts.push({ id, ...(name ? { name } : {}), ...(dir ? { dir } : {}) });
     };
     for (const a of Array.isArray(r?.accounts) ? r.accounts : []) add(a);
     const extra = (found[agent] ?? []).filter((id) => validId(id) && !seen.has(id)).sort(byId);
@@ -67,7 +78,7 @@ export function serialize(store) {
   for (const agent of AGENTS) {
     const s = store[agent];
     if (!s) continue;
-    const accounts = s.accounts.filter((a) => a.id !== MAIN || a.name).map((a) => (a.name ? { id: a.id, name: a.name } : { id: a.id }));
+    const accounts = s.accounts.filter((a) => a.id !== MAIN || a.name).map((a) => ({ id: a.id, ...(a.name ? { name: a.name } : {}), ...(a.dir ? { dir: a.dir } : {}) }));
     if (!accounts.length && s.default === MAIN) continue;
     out[agent] = { default: s.default, accounts };
   }
@@ -82,25 +93,56 @@ export function pick(store, agent, id) {
   return s.accounts.find((a) => a.id === want) ?? null;
 }
 
-// What an account is called: its name, else its email, else "Claude account 2" (main: "Claude").
+// A workspace's own account for an agent: "accounts": { "claude": "<id>" } in its workspace.jsonc
+// (as parsed; any shape), or "".
+export function workspaceAccount(conf, agent) {
+  const v = conf && typeof conf === "object" && conf.accounts && typeof conf.accounts === "object" ? conf.accounts[agent] : null;
+  const id = typeof v === "string" ? v.trim() : "";
+  return id && id !== "default" && validId(id) ? id : "";
+}
+
+// The account a start goes on, and why: one asked for (--account, a preset's or an automation's
+// `account:`) first, then the workspace's (when the store has it), then the agent's default.
+// { id, from: "asked" | "workspace" | "default", unknown? } (unknown: the workspace's id the store lacks).
+export function chooseAccount(store, agent, asked, wsAccount = "") {
+  const want = asked && asked !== "default" ? String(asked) : "";
+  if (want) return { id: want, from: "asked" };
+  const s = store?.[agent];
+  if (wsAccount && s?.accounts.some((a) => a.id === wsAccount)) return { id: wsAccount, from: "workspace" };
+  return { id: s?.default ?? MAIN, from: "default", ...(wsAccount ? { unknown: wsAccount } : {}) };
+}
+
+// What an account is called: its name, else its email, else "Claude account 2" (main: "Claude";
+// a folder of its own: its folder's name, "Claude (.claude-work)").
 export function label(agent, account, email) {
   if (account?.name) return account.name;
   if (email) return email;
+  if (isExternal(account)) return `${TITLES[agent]} (${String(account.dir).replace(/\/+$/, "").split("/").pop()})`;
   return account?.id === MAIN ? TITLES[agent] : `${TITLES[agent]} account ${account?.id}`;
 }
 
 // The folder an account keeps (not main's: the agent's own).
 export const accountDir = (home, agent, id) => `${home}/.herdr/accounts/${agent}/${id}`;
+// Whether an account is a folder of its own (`dir`): Herdr only points the agent at it.
+export const isExternal = (account) => Boolean(account?.dir) && account.id !== MAIN;
+// The folder an account runs in: its own dir, else its folder under ~/.herdr/accounts, else
+// (main) the agent's own (~/.claude, ~/.codex; Antigravity: the home).
+export function homeOf(home, agent, account) {
+  if (isExternal(account)) return expandDir(home, account.dir);
+  if (account?.id && account.id !== MAIN) return accountDir(home, agent, account.id);
+  return agent === "claude" ? `${home}/.claude` : agent === "codex" ? `${home}/.codex` : home;
+}
 
 // The variables an agent starts under on an account: { set: { NAME: value }, unset: [NAME] }.
 // main changes nothing. Claude: its folder as CLAUDE_CONFIG_DIR, and every CLAUDECODE /
 // CLAUDE_CODE_* variable it inherited cleared (a Claude started from a Claude session
 // takes the session's sign-in from those, whatever its folder); USER stays (Claude's
 // Keychain lookup needs it). Codex: CODEX_HOME. Antigravity: HOME (its shadow home).
-export function envFor(agent, id, { home, env = {}, darwin = false } = {}) {
+// dir: the account's own folder (`dir`, as stored), used in place of ~/.herdr/accounts/….
+export function envFor(agent, id, { home, env = {}, darwin = false, dir: own = null } = {}) {
   const set = {}, unset = [];
   if (!id || id === MAIN) return { set, unset };
-  const dir = accountDir(home, agent, id);
+  const dir = own && DIR_AGENTS.includes(agent) ? expandDir(home, own) : accountDir(home, agent, id);
   if (agent === "claude") {
     set.CLAUDE_CONFIG_DIR = dir;
     for (const k of Object.keys(env)) if (k === "CLAUDECODE" || k.startsWith("CLAUDE_CODE_")) unset.push(k);

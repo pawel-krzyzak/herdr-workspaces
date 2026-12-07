@@ -102,7 +102,7 @@ for p in decision spec; do
   }
 done
 
-# Every mod that runs commands reaches Windows' tools (Git's sh) the same way.
+# Every mod that runs commands or uses fs reaches Windows' tools (Git's sh) and WSL's files the same way.
 for f in "$src"/mods/ws-*/posix.js; do
   cmp -s "$src/mods/ws-switcher/posix.js" "$f" || {
     echo "mods/ws-switcher/posix.js and ${f#"$src"/} differ: make them the same first" >&2

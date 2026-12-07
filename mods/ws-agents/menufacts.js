@@ -137,7 +137,18 @@ export function forkArgv(a) {
       base.push(w);
     }
   }
+  if (a.kind === "claude" && !base.includes("--account")) base = onOwnFolder(base, a);
   return a.kind === "claude" ? [...base, "--resume", a.session, "--fork-session"] : [...base, "--fork", a.file || a.session];
+}
+
+// A Claude started on another folder than the launcher would pick (its own CLAUDE_CONFIG_DIR, as
+// stats.js reads it: a wrapper like `claude-work`) goes on there: on its account (`account`, an id
+// Settings > Accounts has) through the launcher's --account, else (`ownDir`: a folder no account
+// names) with CLAUDE_CONFIG_DIR set. argv starts with the launcher.
+export function onOwnFolder(argv, { account = null, ownDir = null } = {}) {
+  if (account && account !== "main") return [argv[0], "--account", account, ...argv.slice(1)];
+  if (ownDir) return ["env", `CLAUDE_CONFIG_DIR=${ownDir}`, ...argv];
+  return argv;
 }
 
 // Antigravity's own folder, from its transcript's path (<dir>/brain/<id>/…).

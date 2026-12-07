@@ -456,10 +456,21 @@ export const nativePath = (p, platform) => platform === "windows" ? String(p).re
 const WIN_SCRIPTS = new Set(["js", "jse", "vbs", "vbe", "wsf", "wsh", "hta", "bat", "cmd", "reg", "ps1", "psm1", "sh"]);
 const WIN_PROGRAMS = new Set(["exe", "msi", "com", "scr", "pif", "cpl", "lnk", "appx", "msix", "application"]);
 
+// Herdr's WSL mode ("wsl"): the file is the distro's, the desktop Windows', so the system's opener
+// and Show in Explorer are explorer.exe with the path wslpath gives (explorer answers 1 even when it opened it).
+export const WSL_OPEN_SH = 'explorer.exe "$(wslpath -w "$1")"; true';
+export const WSL_REVEAL_SH = 'explorer.exe "/select,$(wslpath -w "$1")"; true';
+
 // opts.winapps: ws-files' winapps.ps1 (Windows: an app Windows lists starts through its handler).
+// platform: the opener's ("macos", "linux", "windows", or "wsl" for Herdr's WSL mode).
 export function launchCommand(app, path, line, platform = "macos", opts = {}) {
   path = nativePath(path, platform);
   const at = line ? `${path}:${line}` : path;
+  if (platform === "wsl") {
+    if (app?.id === "reveal") return { cmd: "sh", args: ["-c", WSL_REVEAL_SH, "open", path] };
+    if (!app || app.id === "system" || !app.binary) return { cmd: "sh", args: ["-c", WSL_OPEN_SH, "open", path] };
+    return app.kind === "editor" ? editorCommand(app, path, line, at) : { cmd: app.binary, args: [path] };
+  }
   if (app?.id === "reveal") {
     if (platform === "macos") return { cmd: "open", args: ["-R", path] };
     if (platform === "windows") return { cmd: "explorer", args: [`/select,${path}`] };
@@ -579,7 +590,7 @@ export function menuRows({ where = "tree", remote = false, writes = true, platfo
 export function menuLabel(id, platform = "macos") {
   return {
     "new-file": "New file…", "new-folder": "New folder…", search: "Search in folder", "open-in": "Open in",
-    reveal: platform === "macos" ? "Reveal in Finder" : platform === "windows" ? "Show in Explorer" : "Show in folder",
+    reveal: platform === "macos" ? "Reveal in Finder" : platform === "windows" || platform === "wsl" ? "Show in Explorer" : "Show in folder",
     terminal: "New terminal here", "copy-path": "Copy path", "copy-rel": "Copy relative path",
     rename: "Rename…", duplicate: "Duplicate", trash: platform === "macos" ? "Move to Trash…" : platform === "windows" ? "Move to Recycle Bin…" : "Move to trash…",
   }[id] ?? id;

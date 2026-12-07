@@ -5,17 +5,21 @@
 //   herdr-ws-account usage <agent> <id>        its most used limit (JSON)
 //   herdr-ws-account add <agent> [--name N]    a new account: its folder, then its sign-in (JSON)
 //   herdr-ws-account prepare <agent> [--name N]  only the folder and the entry (JSON: its id)
+//   herdr-ws-account existing <agent> <dir> [--name N] [--id ID]  an existing folder (claude, codex) as an
+//                                              account, used as it is: nothing made, linked or signed out (JSON)
 //   herdr-ws-account signin <agent> <id>       sign in in the background, the browser opens (JSON)
 //   herdr-ws-account login <agent> <id>        the same in this terminal (a CLI that asks for typed input)
 //   herdr-ws-account code agy <id> <code>      the code from the browser, for a waiting Antigravity sign-in
 //   herdr-ws-account cancel <agent> <id> [--drop]  stop a sign-in (--drop: and remove the new account)
 //   herdr-ws-account signout <agent> <id>
-//   herdr-ws-account env <agent> [id|default]  the variables to start under it, a line each
+//   herdr-ws-account env <agent> [id|default] [--workspace WS]  the variables to start under it, a line
+//                                              each (default with --workspace: that workspace's account first)
 //   herdr-ws-account default <agent> <id>      what new agents start on
 //   herdr-ws-account rename <agent> <id> [name]  no name: back to its email
 //   herdr-ws-account banner agy <id> <terminal>  keep the email and plan agy's start banner shows there
 //   herdr-ws-account identify agy <id> [--due]  start agy out of sight to read its banner (--due: not within the hour)
 //   herdr-ws-account remove <agent> <id>       signs it out, moves its folder to ~/.herdr/trash
+//                                              (an existing folder's account: only forgotten)
 //
 // Every check (list, usage) runs the agent's CLI with a do-nothing `open` first on its PATH
 // and its input closed, so a signed-out account never opens a browser tab; only signin and
@@ -28,6 +32,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, execFileSync } from "node:child_process";
 import * as F from "./facts.js";
+import { parseJsonc } from "../specfacts.js";
 
 const HOME = os.homedir();
 const STORE = path.join(HOME, ".herdr", "accounts.json");
@@ -88,9 +93,14 @@ function mirror(src, dst, keep) {
     try { fs.symlinkSync(path.join(src, n), path.join(dst, n)); } catch { /* there now */ }
   }
 }
+// The stored account for an id ({ id } when the store doesn't have it), and the folder it runs in.
+const stored = (agent, id) => load()[agent]?.accounts.find((a) => a.id === id) ?? { id };
+const homeOf = (agent, id) => F.homeOf(HOME, agent, stored(agent, id));
+
 // An account's folder, made or brought up to date (new entries of the agent's own folder linked).
+// A folder of its own (`dir`) is the person's: never made, linked or seeded.
 function ensureFolder(agent, id) {
-  if (id === F.MAIN) return;
+  if (id === F.MAIN || F.isExternal(stored(agent, id))) return;
   const dir = F.accountDir(HOME, agent, id);
   if (agent === "claude") {
     mirror(path.join(HOME, ".claude"), dir, (n) => (F.CLAUDE_OWN.has(n) ? "own" : "link"));
@@ -208,7 +218,7 @@ function isExec(p) { try { fs.accessSync(p, fs.constants.X_OK); return fs.statSy
 // The environment an account's CLI runs in. USER set (Claude's Keychain lookup needs it).
 function envOf(agent, id, extra = {}) {
   const e = { ...process.env };
-  const { set, unset } = F.envFor(agent, id, { home: HOME, env: e, darwin: DARWIN });
+  const { set, unset } = F.envFor(agent, id, { home: HOME, env: e, darwin: DARWIN, dir: stored(agent, id).dir ?? null });
   for (const k of unset) delete e[k];
   Object.assign(e, set, extra);
   if (!e.USER) { try { e.USER = os.userInfo().username; } catch { /* left out */ } }
@@ -268,7 +278,7 @@ async function identity(agent, id) {
   const bin = binOf(agent);
   if (!bin) return { signedIn: null, email: null, plan: null, missing: true };
   // Checks change nothing: an account whose folder is gone is signed out.
-  if (id !== F.MAIN && !fs.existsSync(F.accountDir(HOME, agent, id))) return { signedIn: false, email: null, plan: null };
+  if (id !== F.MAIN && !fs.existsSync(homeOf(agent, id))) return { signedIn: false, email: null, plan: null };
   const env = quietEnv(envOf(agent, id));
   if (agent === "claude") {
     const r = await run(bin, ["auth", "status", "--json"], { env, timeout: 30000 });
@@ -294,7 +304,7 @@ async function identity(agent, id) {
 async function usage(agent, id) {
   const bin = binOf(agent);
   if (!bin) return { signedIn: null, rows: null, top: null };
-  if (id !== F.MAIN && !fs.existsSync(F.accountDir(HOME, agent, id))) return { agent, id, signedIn: false, rows: null, top: null };
+  if (id !== F.MAIN && !fs.existsSync(homeOf(agent, id))) return { agent, id, signedIn: false, rows: null, top: null };
   const env = quietEnv(envOf(agent, id));
   let rows = null, signedIn = null, r = null;
   // Antigravity signed out: not asked (a run would make its own folders where the shared
@@ -347,6 +357,7 @@ async function list(args) {
       const c = cache[key] ?? {};
       const row = {
         id: a.id, name: a.name ?? null, main: a.id === F.MAIN, isDefault: a.id === s.default,
+        dir: F.homeOf(HOME, agent, a), external: F.isExternal(a),
         email: c.email ?? null, plan: c.plan ?? null, signedIn: c.signedIn ?? null,
         top: c.top ?? null, usageAt: c.usageAt ?? null, signingIn: signingIn(agent, a.id),
         ...(agent === "agy" ? { identifyAt: c.identifyAt ?? null } : {}),
@@ -429,6 +440,31 @@ function prepare(agent, name) {
   store[agent].accounts.push(name && name.trim() ? { id, name: name.trim().slice(0, 60) } : { id });
   save(store);
   return id;
+}
+
+// An existing folder as an account (`dir`): stored as given (~ kept), never touched. The same folder
+// twice is the one account, renamed when a name is given.
+function existing(agent, dir, name, want) {
+  const store = load();
+  if (!F.DIR_AGENTS.includes(agent)) throw new Fail("herdr-ws-account: an existing folder is for claude or codex", 2);
+  if (!F.validDir(dir)) throw new Fail(`herdr-ws-account: ${dir ?? ""} isn't a folder path (absolute or ~/…)`, 2);
+  const full = F.expandDir(HOME, dir);
+  let st = null;
+  try { st = fs.statSync(full); } catch { /* not there */ }
+  if (!st) throw new Fail(`herdr-ws-account: there's no folder ${dir}`, 3);
+  if (!st.isDirectory()) throw new Fail(`herdr-ws-account: ${dir} isn't a folder`, 3);
+  // The agent's own folder is the main account already.
+  const own = path.join(HOME, agent === "claude" ? ".claude" : ".codex");
+  const real = (p) => { try { return fs.realpathSync(p); } catch { return p; } };
+  if (real(full) === real(own)) throw new Fail(`herdr-ws-account: ${dir} is ${F.TITLES[agent]}'s own folder: that's the main account`, 3);
+  const same = store[agent].accounts.find((a) => a.dir && F.expandDir(HOME, a.dir) === F.expandDir(HOME, dir));
+  const n = name && name.trim() ? name.trim().slice(0, 60) : null;
+  if (same) { if (n) same.name = n; save(store); return { agent, id: same.id, dir: same.dir, added: false }; }
+  if (want && (!F.validId(want) || want === F.MAIN || store[agent].accounts.some((a) => a.id === want))) throw new Fail(`herdr-ws-account: ${want} can't be its id (taken or not a-z0-9_-)`, 2);
+  const id = want || F.nextId(store, agent, found()[agent]);
+  store[agent].accounts.push({ id, ...(n ? { name: n } : {}), dir });
+  save(store);
+  return { agent, id, dir, added: true };
 }
 
 // The sign-in command, and whether it needs a terminal (typed input). Antigravity has no
@@ -652,8 +688,11 @@ async function remove(agent, id) {
   const store = load();
   account(store, agent, id);
   if (id === F.MAIN) throw new Fail(`herdr-ws-account: the main account is ${F.TITLES[agent]}'s own sign-in; sign out instead`, 5);
+  // A folder of its own is only forgotten: its sign-in and files stay the person's.
+  const external = F.isExternal(stored(agent, id));
   // Claude's sign-in is a Keychain item named after the folder: signed out first, so it isn't left behind.
-  if (agent !== "agy") await signout(agent, id).catch(() => {});
+  if (agent !== "agy" && !external) await signout(agent, id).catch(() => {});
+  // Herdr's own notes on it (~/.herdr/accounts/<agent>/<id>; a folder of its own's are only notes).
   const dir = F.accountDir(HOME, agent, id);
   if (fs.existsSync(dir)) {
     fs.mkdirSync(TRASH, { recursive: true });
@@ -799,11 +838,18 @@ async function endTerminal(t, atPrompt) {
 }
 
 // The variables to start under an account. No store yet and no id asked for: nothing.
-function env(agent, id) {
+// ws: the workspace it starts in, whose workspace.jsonc may name its own account (chooseAccount()).
+function env(agent, id, ws) {
   const store = load();
-  const a = account(store, agent, id || "default");
+  let wsAccount = "";
+  if (ws && /^[A-Za-z0-9._-]+$/.test(ws) && !ws.startsWith(".")) {
+    try { wsAccount = F.workspaceAccount(parseJsonc(fs.readFileSync(path.join(HOME, ".herdr", "workspaces", ws, "workspace.jsonc"), "utf8")), agent); } catch { /* none */ }
+  }
+  const pickd = F.chooseAccount(store, agent, id, wsAccount);
+  if (pickd.unknown) process.stderr.write(`herdr-ws-account: the workspace ${ws} names ${F.TITLES[agent] ?? agent} account ${pickd.unknown}, which isn't in Settings > Accounts; starting on the default\n`);
+  const a = account(store, agent, pickd.id);
   ensureFolder(agent, a.id);
-  const lines = F.envLines(F.envFor(agent, a.id, { home: HOME, env: process.env, darwin: DARWIN }));
+  const lines = F.envLines(F.envFor(agent, a.id, { home: HOME, env: process.env, darwin: DARWIN, dir: a.dir ?? null }));
   return `id ${a.id}${lines ? `\n${lines}` : ""}`;
 }
 
@@ -811,12 +857,13 @@ const HELP = fs.readFileSync(new URL(import.meta.url), "utf8").split("\n").filte
 
 async function main(argv) {
   const [cmd, ...args] = argv;
-  const pos = args.filter((a, i) => !a.startsWith("--") && !(i > 0 && (args[i - 1] === "--name" || args[i - 1] === "--for")));
+  const pos = args.filter((a, i) => !a.startsWith("--") && !(i > 0 && (args[i - 1] === "--name" || args[i - 1] === "--for" || args[i - 1] === "--id" || args[i - 1] === "--workspace")));
   const json = (o) => process.stdout.write(JSON.stringify(o) + "\n");
   switch (cmd) {
     case "list": return json(await list(args));
     case "usage": account(load(), pos[0], pos[1]); return json(await usage(pos[0], pos[1]));
     case "prepare": return json({ agent: pos[0], id: prepare(pos[0], flag(args, "--name")) });
+    case "existing": return json(existing(pos[0], pos[1], flag(args, "--name"), flag(args, "--id")));
     case "add": {
       if (F.validAgent(pos[0]) && !binOf(pos[0])) throw new Fail(`herdr-ws-account: ${F.TITLES[pos[0]]} isn't installed`, 127);
       const id = prepare(pos[0], flag(args, "--name"));
@@ -830,7 +877,7 @@ async function main(argv) {
     case "remove": return json(await remove(pos[0], pos[1]));
     case "default": return json(setDefault(pos[0], pos[1]));
     case "rename": return json(rename(pos[0], pos[1], pos.slice(2).join(" ")));
-    case "env": return process.stdout.write(env(pos[0], pos[1]) + "\n");
+    case "env": return process.stdout.write(env(pos[0], pos[1], flag(args, "--workspace")) + "\n");
     case "identify": {
       if (pos[0] !== "agy" || !pos[1]) throw new Fail("usage: herdr-ws-account identify agy <id> [--due]", 2);
       account(load(), "agy", pos[1]);

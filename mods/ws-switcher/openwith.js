@@ -8,11 +8,17 @@ export const EDITORS = ["zed", "cursor", "code", "subl"];
 
 // The commands to try, in order, until one exits 0 (the last one is used whatever it answers:
 // explorer exits 1 even when it worked). defaultApp: the "default-app" value (null, "system", a
-// catalog id, or "app:<bundle id, name or Linux desktop id>").
+// catalog id, or "app:<bundle id, name or Linux desktop id>"). platform "wsl": Herdr's WSL mode, a
+// distro's folder on a Windows desktop (an editor in the distro, else Explorer with wslpath's path).
 export function folderOpeners(defaultApp, platform, path) {
   const steps = [];
   const app = typeof defaultApp === "string" ? defaultApp : null;
   const editor = app ? EDITOR_CATALOG.find((e) => e.id === app) : undefined;
+  if (platform === "wsl") {
+    if (editor) steps.push({ cmd: "sh", args: ["-c", `command -v ${editor.binary} >/dev/null 2>&1 && exec ${editor.binary} "$1"; exit 127`, "sh", path] });
+    steps.push({ cmd: "sh", args: ["-c", 'explorer.exe "$(wslpath -w "$1")"; true', "sh", path] });
+    return steps;
+  }
   if (platform === "windows") {
     if (editor?.exe) steps.push({ cmd: "cmd", args: ["/c", editor.binary, path] });
     steps.push({ cmd: "explorer", args: [path] });

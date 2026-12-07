@@ -210,8 +210,7 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, ScrollHandle, TextareaState, Textarea } from "gpui-base";
 import { spaces, panes, machines, run, theme, shared, setShared, props, openOverlay, closeOverlay, home, appHome, layout, watchFolder, readTextFile, writeTextFile, pickFolder, notify, window, nextCommand, focused, updates, checking, hc } from "herdr";
-import { exec } from "./posix.js";
-import * as fs from "fs/promises";
+import { exec, hostPlatform, inWsl, fs } from "./posix.js";
 import { Runner, runnerDir, globalDir, parseAutomation, exists } from "./automations.js";
 import { investigateTask, claudeTranscript, providerOf } from "./runfacts.js";
 import { PrWatcher } from "./prs.js";
@@ -232,7 +231,7 @@ import { rulePath, wsFilePath, appendRule, ruleText, instructionsStarter, briefS
 import { openFloating, guideStarter } from "./floatfile.js";
 import { STATE_KEY as UPDATES_KEY, ASK_KEY as UPDATES_ASK, ASK_WAIT, LOOKUP_SH, parseVersion, parseLookup, readyOf, readyWhileLooking, autoOn, lookDue, lookedLately } from "./updatefacts.js";
 // The system's trash by its name: the Recycle Bin on Windows, the Trash elsewhere.
-const trashName = () => (window()?.platform === "windows" ? "Recycle Bin" : "Trash");
+const trashName = () => (hostPlatform() === "windows" ? "Recycle Bin" : "Trash");
 
 const SETTLE = 1500; // ms a new space's first terminal takes to report its folder
 // The views: a workspace's (Board, Worktrees, History, Notes, Specs) and a space's (Changes, Files: space).
@@ -338,7 +337,7 @@ function startPreset(preset, active, prompt = "", split = null, cx = null, at = 
   const target = split && cx ? panes().find((p) => p.pane === split.pane) : null;
   if (target) {
     const space = spaces().find((s) => (s.tabs ?? []).some((c) => c.id === target.tab));
-    const words = splitArgv(argv, task, { platform: window()?.platform ?? "macos", machine: space?.machine ?? null, shell: userShell });
+    const words = splitArgv(argv, task, { platform: hostPlatform() ?? "macos", machine: space?.machine ?? null, shell: userShell });
     cx.spawn(async () => {
       try {
         const r = await exec("herdr-app", ["do", "pane.split", JSON.stringify({ direction: split.direction === "down" ? "down" : "right", pane: target.pane, argv: words })]);
@@ -387,7 +386,7 @@ function dropEnterBreak(state) {
 // the menu's popup copy doesn't keep it.
 async function openFolder(path) {
   const text = await readTextFile(`${home()}/${SETTINGS_FILE}`).catch(() => null);
-  const steps = folderOpeners(fileSetting(parseSettings(text), "default-app"), window()?.platform ?? "macos", path);
+  const steps = folderOpeners(fileSetting(parseSettings(text), "default-app"), inWsl() ? "wsl" : hostPlatform() ?? "macos", path);
   for (const [i, s] of steps.entries()) {
     const r = await exec(s.cmd, s.args).catch(() => null);
     if (r?.code === 0 || i === steps.length - 1) return;
@@ -521,6 +520,9 @@ ${folders.map((f) => `    ${JSON.stringify(f)},`).join("\n")}
   // The task board (ws-board). All optional; these are the defaults.
   // "board": { "columns": ["backlog", "todo", "doing", "review", "done"],
   //            "agent": "claude", "start": "doing", "finish": "review" },
+  // The account its agents start on when the start names none (Settings > Accounts' ids;
+  // a preset's or an automation's own account still wins). Default: the agent's default.
+  // "accounts": { "claude": "2" },
 }
 `;
 }
@@ -642,7 +644,7 @@ export default class Workspaces extends View {
     this.gh = new GhWatcher();
     this.tell = new SpecsTell(); // Specs' answers to a waiting agent (specstell.js), ticked like prs.js
     this.scratch = new Scratch({
-      home, exec, spaces, panes, run, notify, shared, setShared, readTextFile, writeTextFile, wsDir: dir, platform: () => window()?.platform,
+      home, exec, spaces, panes, run, notify, shared, setShared, readTextFile, writeTextFile, wsDir: dir, platform: () => hostPlatform(),
       trash: async (path) => (await exec("sh", ["-c", TRASH, "sh", path, `${home()}/.herdr/scratch/.trash`, `${base(path)}-${Date.now()}`])).stdout.trim(),
     });
     // Commands for this copy: "ws-switcher.scratch-new" (bind it to a key) asks for a scratch
@@ -674,7 +676,7 @@ export default class Workspaces extends View {
     this.notif = new NotifLog((target, cx) => this.openNotification(target, cx), (ask, cx) => this.bellAct(ask, cx));
     if (!checking()) cx.spawn(async (cx) => { await this.notif.load(); this.notif.tick(); cx.notify(); });
     // The person's shell, for a preset started into a split (startPreset()).
-    if (!checking() && window()?.platform !== "windows") cx.spawn(async () => {
+    if (!checking() && hostPlatform() !== "windows") cx.spawn(async () => {
       try { const r = await exec("sh", ["-c", 'printf %s "$SHELL"']); if (r.code === 0 && r.stdout.trim().startsWith("/")) userShell = r.stdout.trim(); } catch { /* Herdr's default */ }
     });
     try { this.adopted = new Set(JSON.parse(localStorage.getItem("adopted") ?? "[]")); } catch { this.adopted = new Set(); }
@@ -712,6 +714,17 @@ export default class Workspaces extends View {
         catch { cx.timer.every(10000, (cx) => { if (this.mine()) this.reload(cx); }); return; }
         if (this.mine()) this.reload(cx);
       }
+    });
+    // A safety net under the three watches: a watch can stop answering without failing (its promise
+    // left pending after a WSL interop outage), so edits would wait for a restart. Every 30 s the
+    // workspaces and presets are read again (reload() and reloadPresets() share only what changed), not
+    // while the window is hidden (shown again, the next tick reads), and the runner looks at its inbox
+    // and boards as a watch event would have it do.
+    if (!checking()) cx.timer.every(30000, (cx) => {
+      if (this.mine()) this.runner.changed([dir()], cx);
+      if (window()?.visible === false) return;
+      this.reload(cx);
+      this.reloadPresets(cx);
     });
     // herdr-core's templates: the global presets. The folder may not exist yet.
     cx.spawn(async (cx) => {
@@ -1133,7 +1146,7 @@ export default class Workspaces extends View {
         // (herdr-ws-runner --login on writes either). "plist" names whichever file it is.
         // Windows: its scheduled task, as Task Scheduler says (asked at most every 30 seconds,
         // and again after a switch).
-        const platform = window()?.platform;
+        const platform = hostPlatform();
         const plist = platform === "macos" ? `${home()}/Library/LaunchAgents/dev.herdr.ws-runner.plist`
           : platform === "windows" ? "Task Scheduler: \\Herdr\\herdr-ws-runner"
           : `${home()}/.config/systemd/user/herdr-ws-runner.service`;

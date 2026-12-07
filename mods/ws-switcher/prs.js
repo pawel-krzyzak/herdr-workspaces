@@ -26,8 +26,7 @@
 // remembers (what each card's agent was already told) is in ~/.herdr/runner/prs.json.
 
 import { agents, terminals, shared, setShared, readTextFile, writeTextFile, hc, notify } from "herdr";
-import { exec } from "./posix.js";
-import * as fs from "fs/promises";
+import { exec, fs } from "./posix.js";
 import { wsDir, tilde, message, exists, expand, boardOf, split, field, withFields, folderPath, Store } from "./automations.js";
 import { FIELDS, clean, parsePr, repoOfRemote, facts, chip, step, openColumn, mergeWakes, stillTrue, wakeText, wakeLines, rowAgent } from "./prfacts.js";
 import { parentMoves } from "./parentfacts.js";

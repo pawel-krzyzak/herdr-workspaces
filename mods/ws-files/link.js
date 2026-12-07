@@ -9,7 +9,7 @@
 // While the switcher's sidebar copy is away (a hidden sidebar unloads it), nobody would open the
 // ask: every path passes, as without Files.
 import { home, shared, setShared, window, readTextFile } from "herdr";
-import { exec } from "./posix.js";
+import { exec, hostPlatform } from "./posix.js";
 import { parseRawLink, linkPlace, resolveTargetPath, shouldCatchLink, needsSniff, pushOpen, switcherAway } from "./filesfacts.js";
 import { SETTINGS_FILE, parseSettings, fileSetting } from "./settingsfacts.js";
 
@@ -17,7 +17,7 @@ import { SETTINGS_FILE, parseSettings, fileSetting } from "./settingsfacts.js";
 // path on that machine, and the path as its shell resolved it ("~/x" on another machine is only known
 // there). sniff: the extension isn't one Files knows as text (filesfacts.js needsSniff).
 async function lookup(path, on, sniff) {
-  const win = !on && window()?.platform === "windows";
+  const win = !on && hostPlatform() === "windows";
   const script = 'p=$1; case $p in "~") p=$HOME;; "~/"*) p=$HOME/${p#"~/"};; esac; ! command -v cygpath >/dev/null 2>&1 || p=$(cygpath -m "$p"); if [ -d "$p" ]; then printf "d\\n%s" "$p"; elif [ -f "$p" ]; then k=f; if [ "$2" = 1 ] && [ "$(head -c 8000 "$p" | tr -dc "\\000" | wc -c | tr -d " ")" != 0 ]; then k=b; fi; printf "%s\\n%s" "$k" "$p"; fi';
   const r = await exec("sh", ["-c", script, "sh", win ? String(path).replace(/\\/g, "/") : path, sniff ? "1" : "0"], { on: on ?? null, timeout: 10000 }).catch(() => null);
   if (r || !win) {
