@@ -17,7 +17,9 @@
 #   HERDR_WS_AGENT_DRY=1  print the command, one word per line, instead of running it
 #
 # Finds the workspace whose root or folders hold the current folder (a herdr
-# worktree goes by its repo's name) and starts the agent with:
+# worktree goes by its repo's name, a git worktree elsewhere by its repo's folder;
+# a helper started from another agent's terminal in a folder no workspace holds goes
+# by that agent's workspace, and so starts on its account) and starts the agent with:
 #
 #   claude: --append-system-prompt <instructions> --add-dir <root, outside folders>
 #           --settings <its tasks and notes folders as permissions.additionalDirectories>
@@ -165,6 +167,10 @@
 # <agent> named after it; --raw prints the text alone, as the agent gets it.
 #   herdr-ws-agent --print-instructions --workspace acme --preset reviewer
 
+# Node from a version manager when PATH has none (a terminal hc starts skips the login shell's nvm setup).
+command -v node >/dev/null 2>&1 || for d in ${NVM_BIN:+"$NVM_BIN"} $(ls -d "$HOME"/.nvm/versions/node/*/bin "$HOME"/.local/share/fnm/node-versions/*/installation/bin "$HOME"/.volta/bin 2>/dev/null | sort -rV); do
+  if [ -x "$d/node" ]; then PATH=$d:$PATH; export PATH; break; fi
+done
 usage="usage: herdr-ws-agent [--account ID] [--remote off|NAME] [--model M] [--effort E] [--instructions FILE]... [--task TEXT] <agent> [args...]
        herdr-ws-agent [--account ID] [--remote off|NAME] [--model M] [--effort E] --preset NAME [task...]
        herdr-ws-agent --presets
@@ -392,26 +398,51 @@ real() { (cd "$1" 2>/dev/null && pwd -P) || printf '%s' "$1"; }
 holds() { case "$1/" in "$2"/*) return 0 ;; esac; return 1; }
 
 ws= root= instructions=
-if [ -r "$index" ]; then
+# wsof DIR: the workspace holding DIR, into $ws (empty when none).
+wsof() {
+  ws=
+  [ -r "$index" ] || return 0
   # The most specific root or folder holding this folder.
   # On a tie a workspace's root (its line ends in "root") wins over another's listed folder.
   best=-1 rooted=
   while IFS=$tab read -r kind id path flag _; do
     [ "$kind" = dir ] || continue
     path=$(real "$path")
-    holds "$cwd" "$path" || continue
+    holds "$1" "$path" || continue
     if [ ${#path} -gt $best ] || { [ ${#path} -eq $best ] && [ "$flag" = root ] && [ -z "$rooted" ]; }; then
       ws=$id; best=${#path}; rooted=; [ "$flag" = root ] && rooted=1
     fi
   done < "$index"
   # A herdr worktree (~/.herdr/worktrees/<repo>/<branch>) goes by its repo.
-  if [ -z "$ws" ] && holds "$cwd" "$(real "$trees")"; then
-    repo=${cwd#"$(real "$trees")"/}
+  if [ -z "$ws" ] && holds "$1" "$(real "$trees")"; then
+    repo=${1#"$(real "$trees")"/}
     repo=${repo%%/*}
     while IFS=$tab read -r kind id name _; do
       if [ "$kind" = repo ] && [ "$name" = "$repo" ]; then ws=$id; break; fi
     done < "$index"
   fi
+  return 0
+}
+wsof "$cwd"
+# A git worktree kept elsewhere (~/wt/<branch>) goes by the repo it belongs to.
+if [ -z "$ws" ] && [ -r "$index" ] && common=$(git -C "$cwd" rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+  case "$common" in */.git) [ "${common%/.git}" = "$cwd" ] || wsof "${common%/.git}" ;; esac
+fi
+# A helper started from another agent's terminal (hc run) in a folder no workspace holds
+# works for that agent's workspace: its instructions, brief and account. Up to 4 starters up.
+
+if [ -z "$ws" ] && [ -z "$pws" ] && [ -r "$index" ] && [ -n "${HC_TERMINAL_ID:-}" ] && [ -n "${HC_TERMINAL_SOCKET:-}" ] && command -v hc >/dev/null 2>&1; then
+  t=$HC_TERMINAL_ID hop=0
+  while [ -z "$ws" ] && [ $hop -lt 4 ]; do
+    hop=$((hop + 1))
+    t=$(hc get "$t" --json </dev/null 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const d=JSON.parse(s);if(d.parent)process.stdout.write(d.parent)}catch{}})' 2>/dev/null) || break
+    [ -n "$t" ] || break
+    pcwd=$(hc get "$t" --json </dev/null 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const d=JSON.parse(s);if(d.cwd)process.stdout.write(d.cwd)}catch{}})' 2>/dev/null) || break
+    [ -n "$pcwd" ] && wsof "$(real "$pcwd")"
+  done
+
+fi
+if [ -r "$index" ]; then
   if [ -n "$ws" ]; then
     while IFS=$tab read -r kind id path file; do
       if [ "$kind" = ws ] && [ "$id" = "$ws" ]; then root=$path; instructions=$file; break; fi

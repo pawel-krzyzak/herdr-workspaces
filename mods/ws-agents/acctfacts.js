@@ -25,6 +25,24 @@ export function onWords(text) {
   return w.startsWith("herdr-ws-agent ") ? w : null;
 }
 
+// The preset an agent was started from, by its note's launcher words: `--preset <name>`, else the
+// first `--instructions <file>`'s name without .md (a preset's file); null for neither.
+export function presetOf(note) {
+  const w = onWords(note);
+  if (!w) return null;
+  const words = shellWords(w);
+  for (let i = 1; i < words.length - 1; i++) {
+    if (words[i] === "--preset") return words[i + 1] || null;
+    if (words[i] === "--instructions") {
+      const m = /([^/\\]+)\.md$/i.exec(words[i + 1]);
+      return m ? m[1] : null;
+    }
+    if (!words[i].startsWith("--")) break;
+    if (["--account", "--remote", "--model", "--effort", "--task"].includes(words[i])) i++;
+  }
+  return null;
+}
+
 // The account id an agent of `kind` runs on, by its note's text: the note's when it's for
 // that kind of agent, else "main".
 export function currentAccount(kind, note) {

@@ -119,7 +119,7 @@ import { exec, hostPlatform } from "./posix.js";
 import { tokens, wipeLine, mergeTitles, sameTitles } from "./statfacts.js";
 import { keptFolds, restoreCommand, lookStuck, wipeUndo, restoreKey, restoreOutcome, historyAt } from "./listfacts.js";
 import { kindOf as menuKind, menuItems, menuHeight, closeAsks, helpersLine, forkArgv, wipeTargets, agyDir, handoffChoices, handoffLaunch, commandProgram, choiceArgv, providerChoices, choiceLabel, moreAt, agentsCheckLine, HANDOFF_MODES, handoffMode, modePick, secondOpinionLaunch, startedAddress } from "./menufacts.js";
-import { ACCOUNT_KINDS, currentAccount, switchOffered, switchKnown, accountRows, accountsHeight, switchArgv, accountMark, switchAsk, sideAt } from "./acctfacts.js";
+import { ACCOUNT_KINDS, currentAccount, presetOf, switchOffered, switchKnown, accountRows, accountsHeight, switchArgv, accountMark, switchAsk, sideAt } from "./acctfacts.js";
 import { KNOBS, knobsIn, configModels, listable, keptModels, listModels, SHORT_LIST, typeahead, markSegments } from "./knobs.js";
 import { SETTINGS_FILE, parseSettings, experimentOn, featureOn } from "./settingsfacts.js";
 import { DRAG, farEnough, toPoint } from "./dragfacts.js";
@@ -2184,8 +2184,9 @@ export default class Agents extends View {
     const stat = numbersOn() ? this.stats[k.address] : null;
     const subName = k.name || k.template || k.program?.name || k.address;
     const mark = k.address.includes("/") ? null : accountMark(menuKind(k.app ?? k.agent, k.program?.key), this.accountsOn?.[k.address], this.accounts, this.stats?.[k.address]);
+    const preset = k.address.includes("/") ? null : presetOf(this.accountsOn?.[k.address]);
     const nameEl = div().id(`sub-name-${k.address}`).flex_1().min_w(0).truncate().text_color(on ? t.foreground : t.muted)
-      .when(this.tipOff !== `sub-${k.address}`, (el) => el.tooltip(subName)).child(subName); // not under its own menu
+      .when(this.tipOff !== `sub-${k.address}`, (el) => el.tooltip(preset ? `${subName} · preset ${preset}` : subName)).child(subName); // not under its own menu
     return h_flex()
       .id(`sub-${k.address}`)
       .pl(9)
@@ -2335,6 +2336,7 @@ export default class Agents extends View {
       const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
       // One on an account that isn't its agent's default says which (acctfacts.js accountMark()).
       const mark = machine ? null : accountMark(menuKind(a.app ?? a.agent, a.program?.key), this.accountsOn?.[a.address], this.accounts, this.stats?.[a.address]);
+      const preset = machine ? null : presetOf(this.accountsOn?.[a.address]);
       if (collapsed) {
         return this.quietTip(h_flex()
           .id(`ag-${a.address}`)
@@ -2387,7 +2389,7 @@ export default class Agents extends View {
       const name = full ? a.space_name || label(a) : more ?? (/^\d+$/.test(label(a)) ? a.program?.name || label(a) : label(a));
       const stat = numbersOn() ? this.stats[a.address] : null;
       const nameLine = h_flex().id(`name-${a.address}`).min_w(0).gap(5).items_center()
-        .when(!quiet, (el) => el.tooltip(full && more ? `${name} · ${more}` : String(name || a.address)))
+        .when(!quiet, (el) => el.tooltip((full && more ? `${name} · ${more}` : String(name || a.address)) + (preset ? ` · preset ${preset}` : "")))
         .child(div().min_w(0).max_w(full && more ? 120 : 200).truncate().text_color(idle ? t.muted : t.foreground).child(name))
         .when(full && Boolean(more), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`· ${more}`)));
       return h_flex()
