@@ -28,12 +28,16 @@
 // Settings' blue dot: Herdr's own ready update, as Herdr draws it, or a newer Workspaces release (shared
 // "workspaces.updates" ready, from the switcher's look) while "updates": { "check" } isn't false in
 // ~/.herdr/settings.jsonc (shared "workspaces.settings"): updatefacts.js updateDot(), a copy of the switcher's.
+// A "Load" row (herdr-ws-heavy, in ws-switcher) sits between Secrets and Settings: "Load: Full | Light" and, dim at
+// its right, the queue ("1/2 · 1 waiting"), from `herdr-ws-heavy status --json` read at start and every 10 s while
+// the window shows. A click opens this mod as a popup (props.load): the mode's chips (a press runs `herdr-ws-heavy mode`)
+// and the heavy commands running and waiting, each a click away from its agent's pane; read every 5 s while open.
 
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, run, props, window, shared, setShared, updates, layout, openOverlay, appHome, home, checking, nextCommand } from "herdr";
-import { fs } from "./posix.js";
-import { ROWS, FOOTER, footerRows, footerPx, footerWant, keepDivider } from "./footer.js";
+import { theme, run, props, window, shared, setShared, updates, layout, openOverlay, closeOverlay, appHome, home, checking, nextCommand, agents } from "herdr";
+import { fs, exec } from "./posix.js";
+import { ROWS, FOOTER, footerRows, footerPx, footerWant, keepDivider, LOAD_EVERY, LOAD_PANEL_EVERY, modeName, loadRow, queueRow } from "./footer.js";
 import { updateDot } from "./updatefacts.js";
 
 const FADE = 120; // ms, the rows fading out before a fold and in after it
@@ -69,13 +73,26 @@ async function readPickedLogo() {
   return pickedLogo(String(text).match(/^sidebar=(.*)$/m)?.[1]?.trim());
 }
 
+// Machine load (herdr-ws-heavy, in ws-switcher): its mode and queue, for the Load row and its popup.
+const HEAVY_BIN = () => `${appHome()}/mods/ws-switcher/bin/herdr-ws-heavy`;
+async function readLoad() {
+  const r = await exec(HEAVY_BIN(), ["status", "--json"], { timeout: 20000 }).catch(() => null);
+  try { return r?.code === 0 ? JSON.parse(r.stdout) : null; } catch { return null; }
+}
+
 // Whether an add-on is on in Settings > Features (nothing known yet counts as on).
 const featureOn = (key) => shared("workspaces.settings")?.features?.[key] !== false;
 
 export default class WorkspaceChrome extends View {
   init(_props, cx) {
     if (checking()) return;
+    if (props()?.load) return this.initLoadPanel(cx);
     if (!props()?.footer) return this.initBrand(cx);
+    // The Load row: herdr-ws-heavy's status now, then every LOAD_EVERY while the window shows.
+    this.load = null;
+    const readRow = (cx) => cx.spawn(async (cx) => { this.load = await readLoad(); cx.notify(); });
+    readRow(cx);
+    cx.timer.every(LOAD_EVERY, (cx) => { if (window()?.visible !== false) readRow(cx); });
     localStorage.removeItem("footer"); // an earlier version's guess at the footer's height
     this.fileFooter = null; // the footer's px in the layout file (null: leave the block alone)
     this.folded = localStorage.getItem("footer.folded") === "1";
@@ -90,6 +107,63 @@ export default class WorkspaceChrome extends View {
     cx.timer.every(2000, (cx) => {
       if ((shared("layout") ?? null) !== this.footerFor || Date.now() - this.footerAt > 30000) this.readFooter(cx);
     });
+  }
+
+  // The Load popup: the status now and every LOAD_PANEL_EVERY while it's open.
+  initLoadPanel(cx) {
+    this.load = null;
+    this.switching = null;
+    const read = (cx) => cx.spawn(async (cx) => { this.load = await readLoad(); cx.notify(); });
+    read(cx);
+    cx.timer.every(LOAD_PANEL_EVERY, (cx) => { if (window()?.visible !== false && !this.switching) read(cx); });
+  }
+
+  // A mode chip's press: the person's choice, asked nothing (as the status bar's chip).
+  setMode(mode, cx) {
+    if (this.switching || this.load?.mode === mode) return;
+    this.switching = mode;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      await exec(HEAVY_BIN(), ["mode", mode], { timeout: 20000 }).catch(() => null);
+      this.load = await readLoad();
+      this.switching = null;
+      cx.notify();
+    });
+  }
+
+  // The Load popup: the mode's chips, what it allows, then the heavy commands running and waiting.
+  loadPanel() {
+    const t = theme(), m = this.load, now = Date.now(), list = agents();
+    const chip = (mode) => {
+      const on = (this.switching ?? m?.mode) === mode;
+      return div().id(`load-${mode}`).h(26).px(12).flex().items_center().rounded(13).text_size(12).cursor_pointer()
+        .border(1).border_color(on ? t.accent : t.input).bg(on ? t.selected : t.background)
+        .text_color(on ? t.foreground : t.muted).hover((s) => s.text_color(t.foreground))
+        .on_click((_e, cx) => this.setMode(mode, cx)).child(modeName(mode));
+    };
+    const row = (e) => {
+      const q = queueRow(e, list, now, home());
+      return v_flex().id(q.id).flex_none().gap(2).px(8).py(6).rounded(6)
+        .when(Boolean(q.pane), (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_click(() => { run("pane.focus", { pane: q.pane }); closeOverlay(); }))
+        .tooltip(`${e.cmd}\n${q.where}`)
+        .child(div().truncate().font_family("JetBrains Mono").text_size(11.5).text_color(t.foreground).child(q.cmd))
+        .child(div().truncate().text_size(11).text_color(t.dim).child([q.folder, q.who, q.ago].filter(Boolean).join(" · ")));
+    };
+    const section = (title, items) => v_flex().gap(2)
+      .child(div().text_size(11.5).text_color(t.dim).pt(4).pb(2).child(title))
+      .children(items.map(row));
+    const running = m?.running ?? [], waiting = m?.waiting ?? [];
+    return v_flex().w_full().px(14).py(12).gap(10).text_size(12).text_color(t.foreground)
+      .child(h_flex().items_center().gap(6)
+        .child(div().flex_1().text_color(t.muted).child("Machine load"))
+        .child(chip("full")).child(chip("light")))
+      .when(!m, (el) => el.child(div().text_color(t.dim).child("Reading herdr-ws-heavy…")))
+      .when(Boolean(m), (el) => el
+        .child(div().text_size(11.5).text_color(t.dim).child(m.rules ?? ""))
+        .when(!running.length && !waiting.length, (e2) => e2.child(div().text_color(t.dim).child("No heavy command is running.")))
+        .when(running.length > 0, (e2) => e2.child(section(`Running ${running.length}/${m.slots ?? m.profile?.slots ?? "?"}`, running)))
+        .when(waiting.length > 0, (e2) => e2.child(section(`Waiting ${waiting.length}`, waiting))));
   }
 
   // The brand row: the picked logo from the state file now and every 10 s (shared
@@ -177,6 +251,7 @@ export default class WorkspaceChrome extends View {
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(action).child(label);
   }
   render() {
+    if (props()?.load) return this.loadPanel();
     const t = theme();
     const collapsed = narrow();
     if (props()?.footer) {
@@ -189,6 +264,11 @@ export default class WorkspaceChrome extends View {
           action: () => openOverlay({ mod: "ws-presets", kind: "dialog", modal: true, width: 900, height: 640, props: { workspace: workspace() } }) },
         shown.includes("vault") && { id: "vault", icon: "vault", label: "Secrets",
           action: () => openOverlay({ mod: "ws-vault", kind: "dialog", modal: true, width: 940, height: 680, props: { workspace: workspace() } }) },
+        (() => {
+          const l = loadRow(this.load);
+          return { id: "load", icon: "server", label: l.label, right: l.right, tip: this.load?.rules ?? "Machine load (herdr-ws-heavy)",
+            action: () => openOverlay({ mod: "ws-chrome", kind: "popup", width: 380, props: { load: true } }) };
+        })(),
         { id: "settings", icon: "settings", label: "Settings", dot: Boolean(updates().app.ready) || updateDot(shared("workspaces.updates"), shared("workspaces.settings")), action: () => run("mod.open", { name: "ws-settings" }) },
         { id: "machine", icon: "plus", label: "Add machine", dim: true, action: () => run("mod.open", { name: "machine-add" }) },
       ].filter(Boolean);
@@ -205,6 +285,8 @@ export default class WorkspaceChrome extends View {
         .text_color(it.dim ? t.dim : t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
         .on_click(it.action).child(icon(it.icon))
         .when(!collapsed, el => el.child(it.label))
+        .when(!collapsed && Boolean(it.right), el => el.child(div().flex_1()).child(div().flex_none().text_size(11.5).text_color(t.dim).child(it.right)))
+        .when(!collapsed && Boolean(it.tip), el => el.tooltip(it.tip))
         .when(Boolean(it.dot), el => el.child(collapsed ? ready.absolute().top(5).right(6) : ready));
       const tile = (it) => div().id(it.id).relative().w(30).h(28).flex_none().flex().items_center().justify_center().rounded(7)
         .text_color(it.dim ? t.dim : t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()

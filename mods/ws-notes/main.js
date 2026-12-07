@@ -25,8 +25,8 @@
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
-import { theme, settings, shared, props, home, watchFolder, readTextFile, writeTextFile, notify, checking, window } from "herdr";
-import { exec, hostPlatform, fs } from "./posix.js";
+import { theme, settings, shared, props, home, readTextFile, writeTextFile, notify, checking, window } from "herdr";
+import { exec, hostPlatform, fs, watchFolder } from "./posix.js";
 import { matches, ago, cardOf, titleOf, touchesNotes } from "./notesfacts.js";
 import { NoteState } from "./notestate.js";
 // idfacts.js is a byte copy of ws-board's (the next free card id, the board's own rule).

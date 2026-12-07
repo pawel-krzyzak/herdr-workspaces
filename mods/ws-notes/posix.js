@@ -6,7 +6,7 @@
 // app's folder (`appHome()`, a Windows path) is given to them as its Linux path, and in
 // HERDR_APP_HOME, and `fs` (below) reaches the distro's files. Every mod that runs commands or uses
 // fs has a copy of this file; the copies are kept the same.
-import { exec as hostExec, window, appHome, settings, readTextFile } from "herdr";
+import { exec as hostExec, window, appHome, settings, readTextFile, watchFolder as hostWatch } from "herdr";
 import * as realFs from "fs/promises";
 
 // Programs Git for Windows has in usr\bin that the mods call directly.
@@ -156,3 +156,38 @@ export const fs = {
     await sh("rmdir", path, 'rmdir -- "$1"');
   },
 };
+
+// watchFolder for the mods. In Herdr's WSL mode a watch on a Linux path can stay quiet through changes
+// (files written in the distro by a CLI), so it's raced against a WATCH_FALLBACK_MS wait: whichever
+// comes first, the watch's paths or [path] (the root: read everything again, by watchFolder's own
+// rule), marked as that wait's (watchFallback()): a reader reads again, but nothing may take it as a
+// change (a files automation would fire every time). Its rejection passes through, so a caller's
+// timer fallback still starts. Elsewhere, and for
+// a Windows path, it's Herdr's watchFolder as it is. A mod has no setTimeout: the wait is `sleep` in
+// the distro (only ever in WSL mode).
+export const WATCH_FALLBACK_MS = 60000;
+// Whether a batch is the wait's [root] (no change seen), not one the watch gave.
+export const watchFallback = (paths) => Boolean(paths?.fallback);
+// The race, with its wait handed in (delay(ms): a promise), so node can test it. Returns a FolderWatch:
+// a promise with cancel(), which cancels the real watch and resolves [] (safe to call again).
+export function raceWatch(real, path, ms, delay) {
+  let done = false, settle = null;
+  const out = new Promise((resolve, reject) => {
+    settle = (v) => { if (!done) { done = true; resolve(v); } };
+    real.then((v) => settle(v), (e) => { if (!done) { done = true; reject(e); } });
+    delay(ms).then(() => {
+      if (done) return;
+      // The quiet watch is let go (a slot of Herdr's 64), then everything is read again.
+      try { real.cancel?.(); } catch { /* gone */ }
+      settle(Object.assign([path], { fallback: true }));
+    }, () => { /* no wait: the watch alone */ });
+  });
+  out.cancel = () => { try { real.cancel?.(); } catch { /* gone */ } settle([]); };
+  return out;
+}
+const sleep = (ms) => hostExec("sleep", [String(Math.ceil(ms / 1000))], { timeout: ms + 10000 });
+export function watchFolder(path) {
+  const real = hostWatch(path);
+  if (!inWsl() || winPath(path)) return real;
+  return raceWatch(real, path, WATCH_FALLBACK_MS, sleep);
+}

@@ -9,11 +9,12 @@
 // Every row, top to bottom; `feature`: its add-on's key in Settings > Features (the row
 // is shown while that's on). Presets, Settings and Add machine are always there. History,
 // once the first row, opens from the tab bar's Views menu now. Vault (write-only secrets for
-// agents) sits between Agent presets and Settings.
+// agents) sits between Agent presets and Settings, then Load (herdr-ws-heavy's mode and queue).
 export const ROWS = [
   { id: "automations", feature: "automations" },
   { id: "presets" },
   { id: "vault", feature: "vault" },
+  { id: "load" },
   { id: "settings" },
   { id: "machine" },
 ];
@@ -66,4 +67,45 @@ export function keepDivider(spacesPx, delta, spaces, agents, min = 90) {
   const keep = Math.min(spacesPx, after - min);
   if (!(keep > 0)) return null;
   return Math.round(((spaces * (after - keep)) / keep) * 1e6) / 1e6;
+}
+
+// ---- the Load row and its popup (herdr-ws-heavy status --json) -----------------------------------
+// queueWords and elapsed are copies of ws-switcher/heavy/facts.js' (a mod can't import across folders),
+// as ws-status' are: change them together.
+
+export const LOAD_EVERY = 10000; // the row's read, ms, only while the window shows
+export const LOAD_PANEL_EVERY = 5000; // the popup's read while it's open
+
+export const modeName = (mode) => (mode === "light" ? "Light" : "Full");
+
+export function queueWords(running, waiting, slots) {
+  const parts = [];
+  if (running > 0) parts.push(`${running}/${slots}`);
+  if (waiting > 0) parts.push(`${waiting} waiting`);
+  return parts.join(" · ");
+}
+
+export function elapsed(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  return `${Math.floor(s / 3600)}h`;
+}
+
+// The row: "Load: Full" and its dim right part ("1/2 · 1 waiting", "" while idle), from the status
+// (null: not read yet, or herdr-ws-heavy can't run here: the row says Load alone).
+export function loadRow(m) {
+  if (!m || !m.mode) return { label: "Load", right: "" };
+  return { label: `Load: ${modeName(m.mode)}`, right: queueWords((m.running ?? []).length, (m.waiting ?? []).length, m.slots ?? m.profile?.slots ?? 0) };
+}
+
+// A queue entry as the popup shows it: the command, its repo folder's name, who started it
+// (agents: [{ address, pane, title, tab_name, space_name }]) and for how long, at `now`.
+export function queueRow(e, agents, now, home = "") {
+  const a = e.terminal ? (agents ?? []).find((x) => x.address === e.terminal) : null;
+  const cwd = String(e.cwd ?? "");
+  const folder = cwd === home ? "~" : cwd.split("/").filter(Boolean).pop() ?? cwd;
+  const who = a ? (a.title || a.tab_name || a.space_name || e.terminal) : e.terminal || null;
+  const from = e.state === "running" ? (e.startedAt ?? e.since) : e.since;
+  return { id: `q-${e.pid}`, cmd: e.cmd || e.name || "?", folder, who, pane: a?.pane ?? null, ago: elapsed(now - from), where: cwd };
 }

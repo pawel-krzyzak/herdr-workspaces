@@ -755,3 +755,49 @@ export function refusalSentence(words, cmd, name) {
   if (cmd === "undo") return `${w}, so the last change couldn't be put back.`;
   return name && NOT_DONE[cmd] ? `${w}, so ${name} ${NOT_DONE[cmd]}.` : `${w}.`;
 }
+
+// --- Claude account folders and synced skills (read-only) ---------------------------------
+//
+// Claude on an account reads <its CLAUDE_CONFIG_DIR>/skills. An account whose skills folder is
+// ~/.claude/skills (a package account links it there) shares main Claude's column; one with a
+// folder of its own (an existing config folder, `dir`) gets its own column, "Claude · <name>".
+// Claude Code also keeps the skills an organisation syncs in <claude dir>/skills/synced/<id>/<skill>.
+// Both kinds are listed read-only (change them in that folder) and never make a gap: a gap is a
+// shown agent of this computer missing one of its own folders' skills, and what an account's
+// folder holds is that account's own choice.
+
+// accounts: [{ id, name, skillsDir, sharesMain }] (cli.js reads the store and the disk).
+export function accountColumns(accounts) {
+  return (accounts ?? []).filter((a) => a && a.id && !a.sharesMain)
+    .map((a) => ({ id: `claude@${a.id}`, name: `Claude · ${a.name || a.id}`, dir: a.skillsDir }));
+}
+
+// skills: build()'s rows. cols: accountColumns(). found: { <column id>: [{ name, folder, description }] }.
+// synced: [{ name, folder, description, col }] (col "claude" for main's folder, else a column id).
+// Every row gets each column's cell (an own skill: "yes" when the account's folder has that name);
+// a name only an account's folder or a synced folder holds becomes a read-only row of its own.
+export function withAccountSkills(skills, cols, found = {}, synced = []) {
+  const ids = [...IDS, ...cols.map((c) => c.id)];
+  const out = skills.map((s) => ({ ...s, reach: { ...s.reach }, via: { ...s.via } }));
+  for (const c of cols) {
+    const names = new Set((found[c.id] ?? []).map((x) => x.name));
+    for (const s of out) { s.reach[c.id] = !s.readOnly && names.has(s.name) ? "yes" : "no"; s.via[c.id] = "claude"; }
+  }
+  const own = new Set(out.filter((s) => !s.readOnly).map((s) => s.name));
+  const extra = new Map();
+  const add = (x, col, source) => {
+    let r = extra.get(x.name);
+    if (!r) {
+      r = { name: x.name, description: x.description ?? "", folder: x.folder, source, sourceDir: null, entries: [],
+        reach: Object.fromEntries(ids.map((id) => [id, "no"])), via: Object.fromEntries(ids.map((id) => [id, "claude"])),
+        off: [], claudeOnly: false, readOnly: true, gap: false };
+      extra.set(x.name, r);
+    }
+    if (source === "synced") r.source = "synced";
+    if (!r.entries.some((e) => e.path === x.folder)) r.entries.push({ path: x.folder, link: false, target: null });
+    r.reach[col] = "yes";
+  };
+  for (const c of cols) for (const x of found[c.id] ?? []) if (!own.has(x.name)) add(x, c.id, "account");
+  for (const x of synced) add(x, x.col, "synced");
+  return [...out, ...[...extra.values()].sort((a, b) => (a.name < b.name ? -1 : 1))];
+}

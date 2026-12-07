@@ -27,6 +27,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import * as F from "./facts.js";
+import * as AF from "../accounts/facts.js";
 
 const real = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
 const HOME = real(process.env.HOME || os.homedir()) ?? (process.env.HOME || os.homedir());
@@ -256,17 +257,52 @@ function undoState() {
   return log && Array.isArray(log.steps) && log.steps.length ? { what: log.what, count: log.count, at: log.at } : null;
 }
 
+// Claude's accounts (~/.herdr/accounts.json) and where each one reads its skills.
+function claudeAccounts() {
+  const store = AF.normalize(readJson(path.join(HERDR, "accounts.json")), {});
+  const mainReal = real(path.join(HOME, F.CLAUDE));
+  return (store.claude?.accounts ?? []).filter((a) => a.id !== AF.MAIN).map((a) => {
+    const external = AF.isExternal(a);
+    const skillsDir = path.join(AF.homeOf(HOME, "claude", a), "skills");
+    const r = real(skillsDir);
+    return { id: a.id, name: a.name || a.id, skillsDir, sharesMain: !external && (!r || r === mainReal) };
+  });
+}
+// The skill folders in a folder (real ones and links to one), read only.
+function skillDirsIn(dir) {
+  const out = [];
+  for (const name of list(dir).sort()) {
+    if (name.startsWith(".") || name === "synced") continue;
+    const p = path.join(dir, name);
+    const r = real(p);
+    if (r && isDir(r) && isFile(path.join(r, "SKILL.md"))) out.push({ name, folder: p, description: F.description(readText(path.join(r, "SKILL.md")) ?? "") });
+  }
+  return out;
+}
+// The organisation's synced skills under a Claude skills folder: synced/<id>/<skill>/SKILL.md.
+function syncedIn(skillsDir, col) {
+  const root = path.join(skillsDir, "synced");
+  return list(root).filter((b) => !b.startsWith(".")).flatMap((b) => skillDirsIn(path.join(root, b))).map((x) => ({ ...x, col }));
+}
+
 function cmdList(args) {
   const shownIds = F.shown(installed(), hidden());
   const s = scan("mac", HOME, { shown: shownIds });
   const { skills, problems } = F.build(s);
   const lock = lockFile();
   F.withRemoves(s, skills, { lock });
+  // Claude's accounts with a skills folder of their own, and the synced skills: read-only.
+  const accounts = shownIds.includes("claude") ? claudeAccounts() : [];
+  const cols = F.accountColumns(accounts);
+  const found = Object.fromEntries(cols.map((c) => [c.id, skillDirsIn(c.dir)]));
+  const synced = shownIds.includes("claude") ? [...syncedIn(path.join(HOME, F.CLAUDE), "claude"), ...cols.flatMap((c) => syncedIn(c.dir, c.id))] : [];
+  const all = F.withAccountSkills(skills, cols, found, synced);
+  const agentRows = shownIds.flatMap((id) => [{ id, name: F.byId[id].name }, ...(id === "claude" ? cols.map(({ id: cid, name }) => ({ id: cid, name })) : [])]);
   const out = {
     ok: true,
-    agents: shownIds.map((id) => ({ id, name: F.byId[id].name })),
+    agents: agentRows,
     notes: F.notes({ gemini: geminiVersion(), hidden: hidden() }),
-    skills, problems: [...problems],
+    skills: all, problems: [...problems],
   };
   const repos = flagList(args, "--repos");
   if (args.includes("--repos")) {
@@ -284,7 +320,7 @@ function cmdList(args) {
     }
   }
   out.undo = undoState();
-  out.summary = F.summary(skills);
+  out.summary = F.summary(all);
   return out;
 }
 

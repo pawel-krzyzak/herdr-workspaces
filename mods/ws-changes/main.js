@@ -73,8 +73,8 @@
 //    template. Write | Preview shows the description as Markdown (TextView, through mdpreview.js). close() (new here) has the dialog delete codex's schema file if one is left.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list, Popup, h_resizable, resizable_panel, ScrollHandle } from "gpui-base";
-import { spaces, panes, focused, readTextFile, watchFolder, theme, settings, props, shared, setShared, checking, machines, home, window, openOverlay } from "herdr";
-import { exec, hostPlatform } from "./posix.js";
+import { spaces, panes, focused, readTextFile, theme, settings, props, shared, setShared, checking, machines, home, window, openOverlay } from "herdr";
+import { exec, hostPlatform, watchFolder } from "./posix.js";
 import { locate, toRemember, placeKey } from "./follow.js";
 import { repoStatus, dueNow, statusRequest, settleRequest } from "./gitscan.js";
 import {

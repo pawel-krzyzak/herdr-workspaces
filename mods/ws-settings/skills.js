@@ -39,7 +39,7 @@ import { openFloating } from "./floatfile.js";
 import {
   INTRO, FIRST_GAPS, parseSkillsAnswer, agentsOf, colWidth, cellOf, cellTip, sectionsOf, searched, searchFoot, shownGaps,
   headline, scanningLine, shareAllLabel, reasons, livesIn, problemView, keepChoices, problemsFor, primaryOf, doneText,
-  failText, tildeAll, tooSoon, rowKey, repoSections, repoIntro, repoHeadline, REPO_FOOT, NO_WORKSPACE, repoDirs, readOnlyFoot, claudeOnlyLabel,
+  failText, tildeAll, tooSoon, rowKey, repoSections, repoIntro, repoHeadline, REPO_FOOT, NO_WORKSPACE, repoDirs, readOnlyFoot, claudeOnlyLabel, OTHERS_FOOT, homeScopeLabel,
   canRemove, removeQuestion, removeSub, removeGo, chooseHead, removeChosenLabel, shareChosenLabel, shareable, removeDoneText,
   removeFailText, toggleChosen, removePrimary, removeWhyOf, writeArgs,
 } from "./skillsfacts.js";
@@ -101,7 +101,7 @@ export function skillsInit(view, cx) {
     hover: null, // the row under the pointer (rowKey): its background is drawn like an opened row's
     allGaps: false, // Show N more pressed
     allEvery: false,
-    fold: { every: null, claude: true, readOnly: true }, // null: open only when there are no gaps
+    fold: { every: null, claude: true, readOnly: true, others: true }, // null: open only when there are no gaps
     busy: null, // { op, name?, id? } while a write runs
     failed: null, // { key, text }: a share that couldn't write (its row says so, Try again)
     rowError: null, // { key, text }: another write on an opened row that failed
@@ -657,7 +657,7 @@ function searchBox(t, sk) {
       .tooltip("Clear the search").on_click((_e, cx) => { sk.query.set_value(""); sk.q = ""; cx.notify(); }).child(svg("mods/workspace-chrome/x.svg").size(12))));
 }
 
-// This Mac | Repos · <workspace>, drawn as the window's other choices.
+// This Mac (This computer off macOS) | Repos · <workspace>, drawn as the window's other choices.
 function scopeSwitch(t, view) {
   const sk = view.wsx.sk;
   const pick = (scope, cx) => {
@@ -677,7 +677,7 @@ function scopeSwitch(t, view) {
       .on_click((_e, cx) => pick(scope, cx)))
     .child(label);
   return h_flex().flex_none().p(2).gap(2).rounded(8).border_1().border_color(t.border)
-    .child(seg("mac", "This Mac")).child(seg("repo", `Repos · ${sk.ws.name}`));
+    .child(seg("mac", homeScopeLabel(window()?.platform))).child(seg("repo", `Repos · ${sk.ws.name}`));
 }
 
 // Search, the scope switch, then Choose… (quiet) and Add a skill…; in choose mode only Cancel, hidden
@@ -846,6 +846,12 @@ function macPage(t, view) {
   } else if (notes.length > 1) {
     if (out.length) out[out.length - 1].cap = notes.slice(1);
     else top.push(caption(t, notes.slice(1)));
+  }
+  // Other folders: a Claude account's own and the organisation's synced ones, read-only.
+  if (secs.others.length) {
+    const open = !sk.fold.others;
+    out.push({ id: "wsx-sk-s-others", label: `Other folders · ${secs.others.length}`, fold: { open, onClick: (_e, cx) => { sk.fold.others = open; cx.notify(); } },
+      head: gridHead(t, agents, "wsx-sk-gh-others"), rows: rows(secs.others), cap: OTHERS_FOOT });
   }
   return layout(t, INTRO, top, out);
 }

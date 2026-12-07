@@ -203,6 +203,8 @@ export function packageInit(view, cx) {
     floatOwner: `settings-${Math.random().toString(36).slice(2, 10)}`,
     floatOpening: false, // an editor is on its way (editStacked()): a second press waits
     floatSeen: stampsStart(shared(FLOAT_STAMPS)),
+    machine: null, // herdr-ws-heavy status --json (Agents > Machine load), null until read or when it can't run
+    machineBusy: false, // a mode switch is on its way
   };
   for (const input of [view.wsx.quietFrom, view.wsx.quietTo]) {
     input.on("change", (_e, cx) => cx.notify());
@@ -233,6 +235,9 @@ export function packageInit(view, cx) {
   });
   refresh(cx);
   cx.timer.every(3000, refresh);
+  const machineRead = (cx) => cx.spawn(async (cx) => { if (await readMachine(view.wsx)) cx.notify(); });
+  machineRead(cx);
+  cx.timer.every(10000, machineRead);
   // The editors' stamps (shared "workspaces.files.stamps", floatfacts stampsSeen): this window's own, and
   // any about the guide or settings.jsonc (a window from the switcher's guide command saves the same file).
   // Its own editor closed and sent the file on to Files (to: "files", its Open in Files): this window closes too, so Files beside the
@@ -994,6 +999,44 @@ function button(t, id, label, onClick, tip = "") {
     .on_click(onClick).child(label);
 }
 
+// Machine load (herdr-ws-heavy, in ws-switcher): its status for Agents > Machine load. True when it changed.
+const HEAVY_BIN = () => `${appHome()}/mods/ws-switcher/bin/herdr-ws-heavy`;
+async function readMachine(x) {
+  const r = await exec(HEAVY_BIN(), ["status", "--json"], { timeout: 15000, cwd: home() }).catch(() => null);
+  let m = null;
+  try { m = r?.code === 0 ? JSON.parse(r.stdout) : null; } catch { m = null; }
+  const changed = JSON.stringify(m) !== JSON.stringify(x.machine);
+  x.machine = m;
+  return changed;
+}
+function setMachineMode(x, mode, cx) {
+  if (x.machineBusy || x.machine?.mode === mode) return;
+  x.machineBusy = true;
+  cx.notify();
+  cx.spawn(async (cx) => {
+    await exec(HEAVY_BIN(), ["mode", mode], { timeout: 20000, cwd: home() }).catch(() => null);
+    await readMachine(x);
+    x.machineBusy = false;
+    cx.notify();
+  });
+}
+const MACHINE_MODES = [{ value: "full", label: "Full" }, { value: "light", label: "Light" }];
+function machineGroup(t, x) {
+  const m = x.machine;
+  if (!m) return group(t, "Machine load", [stateRow(t, "wsx-m-none", "reading", "Reading herdr-ws-heavy status…")],
+    "Tests and builds go through herdr-ws-heavy: a queue across every agent and a memory cap for each command.");
+  const prof = (k) => { const p = m.profiles[k]; return `${p.slots} at a time, up to ${p.memory} each${p.nice ? `, nice ${p.nice}` : ""}${p.cpu ? `; every agent's processes: CPU ${p.cpu}${p.sliceMemory ? `, memory ${p.sliceMemory}` : ""}` : ""}`; };
+  const busy = m.busy.length ? `Running now: ${m.busy.map((b) => b.name).join("; ")}` : "Nothing heavy is running";
+  return group(t, "Machine load", [
+    row(t, "wsx-m-mode", "Mode", "Full lets agents use the computer; Light keeps it free for your other work. Agents are told the rules of the mode and never switch it.",
+      x.machineBusy ? "Switching…" : busy,
+      segmented(t, "wsx-m-mode-seg", MACHINE_MODES, m.mode, (v, cx) => setMachineMode(x, v, cx), x.machineBusy)),
+    row(t, "wsx-m-limits", "Heavy commands", `Full: ${prof("full")}. Light: ${prof("light")}.`,
+      m.perCommand ? null : "No memory cap here: systemd doesn't run this user's services, so only the queue applies.",
+      button(t, "wsx-m-edit", "Edit", (_e, cx) => cx.spawn(async () => editStacked(x, `${home()}/${SETTINGS_FILE}`, cx)), `Edit "machine" in ${tilde(`${home()}/${SETTINGS_FILE}`)}`)),
+  ], 'Tests, builds and image builds go through herdr-ws-heavy: a queue across every agent and a memory cap for each, so several agents can\'t sink the machine together. Claude\'s usual ones are handed to it by a hook. The limits are "machine" in the settings file: { "full": { "slots", "memory" }, "light": { "slots", "memory", "nice", "cpu", "sliceMemory" }, "hook", "heavy" }.');
+}
+
 function agentsPage(t, x) {
   const g = x.guide ?? { on: true, bytes: 0 };
   const guideSize = g.bytes < 1024 ? `${g.bytes} bytes` : `${(g.bytes / 1024).toFixed(1)} KB`;
@@ -1042,6 +1085,7 @@ function agentsPage(t, x) {
       x.resume && !r.ready ? v_flex().items_start().gap(8).child(div().child(resumeNote)).child(resumeCopy) : resumeNote,
       toggle(t, "wsx-s-resume-switch", r.on, (_e, cx) => flipResume(x, cx)),
       Boolean(x.resume && !r.ready && r.on))]),
+    machineGroup(t, x),
     // Each installed agent a row of the card; checking and none are a row too. The sentence over
     // the list, the not-installed line and the closing sentence are its caption.
     group(t, "In the + menu", installed.length ? installed.map((a) => {

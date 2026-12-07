@@ -118,8 +118,8 @@
 // as usual. On again it carries on from then (gate()): no catch-up, an `every` one waits its
 // interval, GitHub's first look only notes what's there (featuregate.js).
 
-import { spaces, agents, terminals, focused, run, shared, setShared, home, appHome, readTextFile, writeTextFile, watchFolder, notify, knownAgents, window } from "herdr";
-import { exec, fs } from "./posix.js";
+import { spaces, agents, terminals, focused, run, shared, setShared, home, appHome, readTextFile, writeTextFile, notify, knownAgents, window } from "herdr";
+import { exec, fs, watchFolder, watchFallback } from "./posix.js";
 import { parseWhen, describe, due, nextAt, shortTime } from "./when.js";
 import { withKnobs, programOf } from "./knobs.js";
 import { accountAgent, accountValue, accountError, throughLauncher, withAccount, preflight, holdAgain, confirmDue, accountsOf, workspaceAccount } from "./pinfacts.js";
@@ -1884,6 +1884,8 @@ export class Runner {
             return;
           }
           if (!this.folders().has(folder)) { this.watching.delete(folder); return; }
+          // posix.js' wait in Herdr's WSL mode ([folder], no change seen): nothing to fire on.
+          if (watchFallback(paths)) continue;
           this.filesSeen(folder, paths);
         }
       });

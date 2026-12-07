@@ -47,7 +47,7 @@ import { panes, spaces, props, run, theme, home, layout, settings, shared, setSh
 import { DRAG, BOUNDS, MOVE, toBox, toPoint, boxChanged, farEnough, nextBounds, pushMove, edgeOf, paneName } from "./dragfacts.js";
 import { pickerModel, pickerRows, pickerHeight, moveSel, numberRow, movableTabs, programOf, wrapAgentArgv, VIEWS } from "./splitfacts.js";
 import { HIDDEN, hiddenFile, parseHidden, shownAgents } from "./hidefacts.js";
-import { paneTitle, titleTip, statOf, statParts, partsWidth, statStep, titleCut, fullnessKey, HEAD, TITLE_MAX, STAT_TEXT, STAT_GAP, METER_W } from "./headfacts.js";
+import { paneTitle, titleTip, statOf, statParts, partsWidth, statStep, titleCut, fullnessKey, CONTEXT_WARN, HEAD, TITLE_MAX, STAT_TEXT, STAT_GAP, METER_W } from "./headfacts.js";
 // The system this computer's commands run on: Herdr's WSL mode runs them in the distro (posix.js' hostPlatform).
 const hostPlatform = () => (window()?.platform === "windows" && settings()?.wsl ? "linux" : window()?.platform);
 
@@ -393,7 +393,7 @@ export default class Pane extends View {
       .when(Boolean(parts.model), (el) => el.child(div().flex_none().child(parts.model)))
       .when(parts.meter != null, (el) => el.child(div().w(METER_W).h(4).flex_none().rounded(2).bg(t.border)
         .child(div().h(4).rounded(2).bg(t[fullnessKey(parts.meter)]).w(Math.max(2, Math.round((METER_W * Math.min(parts.meter, 100)) / 100))))))
-      .when(Boolean(parts.pct), (el) => el.child(div().flex_none().text_color(pct >= 70 ? t[fullnessKey(pct)] : t.dim).child(parts.pct)))
+      .when(Boolean(parts.pct), (el) => el.child(div().flex_none().text_color(pct >= CONTEXT_WARN ? t[fullnessKey(pct)] : t.dim).child(pct >= CONTEXT_WARN ? `\u26a0 ${parts.pct}` : parts.pct)))
       .when(Boolean(parts.used), (el) => el.child(div().flex_none().child(parts.used)))
       .when(Boolean(parts.tokens), (el) => el.child(div().flex_none().child(parts.tokens)))
       .when(Boolean(parts.compactions), (el) => el.child(h_flex().flex_none().gap(2).items_center()

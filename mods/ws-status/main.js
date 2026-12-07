@@ -129,6 +129,9 @@ const run1 = (bin, args, opts, script, env = []) => {
 const ACCOUNTS_FILE = () => `${home()}/.herdr/accounts.json`;
 const ACCOUNTS_CACHE = () => `${home()}/.herdr/cache/accounts.json`;
 const ACCOUNT_BIN = () => `${appHome()}/mods/ws-switcher/bin/herdr-ws-account`;
+// Machine load (herdr-ws-heavy, in ws-switcher): its mode, queue and caps, read every 15 s.
+const HEAVY_BIN = () => `${appHome()}/mods/ws-switcher/bin/herdr-ws-heavy`;
+const MACHINE_EVERY = 15000;
 // The variables an agent's CLI runs with on an account: none for main, env(1)'s arguments
 // otherwise, null when herdr-ws-account couldn't give them (then the plan isn't asked: asking
 // on your own sign-in would show the wrong account's numbers).
@@ -233,6 +236,9 @@ export default class WorkspaceStatus extends View {
       await this.readCodexRollout();
       await this.readUsage();
     });
+    this.machine = null; // herdr-ws-heavy status --json, null until read (or when it can't run)
+    cx.spawn(async (cx) => { await this.readMachine(); cx.notify(); });
+    cx.timer.every(MACHINE_EVERY, (cx) => cx.spawn(async (cx) => { await this.readMachine(); cx.notify(); }));
     cx.timer.every(USAGE_EVERY, (cx) => cx.spawn(async () => this.readUsage()));
     cx.timer.every(STATUS_EVERY, (cx) => cx.spawn(async () => { await this.readStatusLines(); await this.readCodexRollout(); }));
     // The panel's Refresh, and a default account changed in Settings > Accounts.
@@ -719,6 +725,38 @@ export default class WorkspaceStatus extends View {
         .when(pair.length === 1, (el) => el.child(div().flex_1()))));
   }
 
+  async readMachine() {
+    const r = await exec(HEAVY_BIN(), ["status", "--json"], { timeout: 15000, cwd: home() }).catch(() => null);
+    try { this.machine = r?.code === 0 ? JSON.parse(r.stdout) : null; } catch { this.machine = null; }
+  }
+
+  // The mode's chip: Load: Full | Light and the queue ("1/2 · 1 waiting", the sidebar's Load row's words:
+  // ws-chrome/footer.js' queueWords, copied), a click switches (the person's choice: it asks nothing).
+  machineChip(t) {
+    const m = this.machine, light = m.mode === "light", next = light ? "full" : "light";
+    const busy = m.busy.length ? ` — ${m.busy.map((b) => b.name).join("; ")}` : "";
+    const tip = [
+      `Machine load: ${m.rules}`,
+      `Heavy commands running: ${m.busy.length} of ${m.profile.slots}${busy}`,
+      m.perCommand ? `Each heavy command: up to ${m.perCommand} of memory` : "Each heavy command: no memory cap here (queue only)",
+      ...(m.caps ? [`Every agent's processes: CPU ${m.caps.cpu ?? "no cap"}, memory ${m.caps.memory ?? "no cap"}`] : []),
+      `Click to switch to ${light ? "Full" : "Light"}`,
+    ].join("\n");
+    return h_flex().id("machine").h(20).px(6).gap(6).items_center().rounded(5).cursor_pointer()
+      .hover((s) => s.bg(t.hover)).tooltip(tip)
+      .on_click((_e, cx) => cx.spawn(async (cx) => {
+        await exec(HEAVY_BIN(), ["mode", next], { timeout: 20000, cwd: home() }).catch(() => null);
+        await this.readMachine();
+        cx.notify();
+      }))
+      .child(div().size(6).rounded(3).bg(light ? t.working : t.dim))
+      .child((() => {
+        const run = (m.running ?? m.busy ?? []).length, wait = (m.waiting ?? []).length, slots = m.slots ?? m.profile.slots;
+        const words = [run > 0 ? `${run}/${slots}` : "", wait > 0 ? `${wait} waiting` : ""].filter(Boolean).join(" · ");
+        return `Load: ${light ? "Light" : "Full"}${words ? ` · ${words}` : ""}`;
+      })());
+  }
+
   render() {
     if (isPanel()) return this.panel();
     const t = theme();
@@ -749,6 +787,7 @@ export default class WorkspaceStatus extends View {
             }))
           .child(`· ${needs} ${needs === 1 ? "needs" : "need"} you`))))
       .child(div().flex_1())
+      .when(Boolean(this.machine), el => el.child(this.machineChip(t)))
       .when(bar.shown.length > 0 || bar.hidden || pending.length > 0, el => el.child(this.usage(t, bar.shown, pending)))
       .child(div().id("palette").text_color(t.dim).on_click(() => run("app.palette")).child(this.hint(t)));
   }

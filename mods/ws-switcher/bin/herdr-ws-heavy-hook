@@ -1,0 +1,19 @@
+#!/bin/sh
+# Claude's PreToolUse hook that hands heavy Bash commands to herdr-ws-heavy (herdr-ws-agent
+# adds it to the Claude it starts).
+#
+# The code is the ws-switcher mod's heavy/hook.js; this finds it through its own link (in
+# ~/.local/bin) and runs it with Node 20 or newer.
+set -eu
+
+self=$0
+while [ -L "$self" ]; do
+  t=$(readlink "$self")
+  case $t in /*) self=$t ;; *) self=$(dirname "$self")/$t ;; esac
+done
+mod=$(cd "$(dirname "$self")/.." && pwd)
+
+# No Node, or too old: the command runs as written (a hook must never stand in the way).
+command -v node >/dev/null 2>&1 || exit 0
+node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 20 ? 0 : 1)' 2>/dev/null || exit 0
+exec node "$mod/heavy/hook.js" "$@"

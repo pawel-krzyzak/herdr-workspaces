@@ -107,6 +107,36 @@ export function accountLabel(agent, id, { name = null, email = null, dir = null 
   return id === MAIN ? title : `${title} account ${id}`;
 }
 
+// The account a start lands on, said in the Start dialog ("On the Work account"), or "" when there's
+// nothing worth saying: the agent has one account and starts on main. The launcher's order: the
+// preset's own `account:` (pinned), then the workspace's (workspaceAccount()), then the agent's default.
+// listed: herdr-ws-account list --cached's entry for the agent ({ default, accounts: [{ id, label }] }), or null.
+export function startAccountLine(agent, { pinned = "", workspace = "", listed = null } = {}) {
+  if (!ACCOUNT_AGENTS.includes(agent)) return "";
+  const rows = Array.isArray(listed?.accounts) ? listed.accounts : [];
+  const own = [accountValue(pinned), accountValue(workspace)].find((v) => v && validAccountId(v));
+  const id = own || (validAccountId(listed?.default) ? listed.default : MAIN);
+  if (rows.length <= 1 && id === MAIN) return "";
+  const row = rows.find((r) => r?.id === id);
+  return `On the ${row?.label || accountLabel(agent, id)} account`;
+}
+
+// A workspace's account, for the switcher: { tag, tip } for the first of its agents' own accounts
+// that isn't main (Claude, then Codex, then Antigravity), or null. store: ~/.herdr/accounts.json as
+// read; home: the home folder, so a folder of its own reads as ~/….
+export function workspaceAccountTag(def, store, home = "") {
+  for (const agent of ACCOUNT_AGENTS) {
+    const id = workspaceAccount(def, agent);
+    if (!id || id === MAIN) continue;
+    const a = accountsOf(store, agent);
+    const dir = a.dirs[id] ? String(a.dirs[id]) : "";
+    const label = a.names[id] || accountLabel(agent, id, { dir });
+    const shown = home && dir.startsWith(`${home}/`) ? `~${dir.slice(home.length)}` : dir;
+    return { tag: label, tip: `Agents here start on the ${label} account${shown ? ` (${shown})` : ""}` };
+  }
+  return null;
+}
+
 // The Account chips for an agent: "Default" first (with what it is, when known), then each account.
 // listed: herdr-ws-account list --cached's entry for the agent ({ default, accounts: [{ id, label,
 // isDefault, signedIn }] }), or null. current: the id chosen ("" for Default). A chosen id the list

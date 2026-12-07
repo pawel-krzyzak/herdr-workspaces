@@ -289,14 +289,17 @@ function dayTime(ms) {
   return `${day}, ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
-// The context meter's color: plain, then a warning past 70%, then the blocked color past 85%.
-const fullness = (t, pct) => (pct >= 85 ? t.blocked : pct >= 70 ? t.ansi3 : t.muted);
+// The context meter's color: plain, then a warning from CONTEXT_WARN %, then the blocked color past 85%.
+// From CONTEXT_WARN the % also gets a ⚠: a long session is worth compacting or handing over early.
+const CONTEXT_WARN = 40;
+const fullness = (t, pct) => (pct >= 85 ? t.blocked : pct >= CONTEXT_WARN ? t.working : t.muted);
+const pctText = (pct) => (pct >= CONTEXT_WARN ? `\u26a0 ${pct}%` : `${pct}%`);
 
 // A small bar, filled to pct.
 // A stat line's width at its 11 px text, roughly (6.3 px a character): when its column is
 // narrower, the meter goes, so the model keeps its room (measured(), statLine()).
 const statWidth = (s) => (s.name ? s.name.length * 6.3 + 5 : 0)
-  + (s.pct != null ? 31 + String(s.pct).length * 7 + 9 : 0)
+  + (s.pct != null ? 31 + String(s.pct).length * 7 + 9 + (s.pct >= CONTEXT_WARN ? 12 : 0) : 0)
   + (s.compactions > 0 ? 17 + String(s.compactions).length * 7 : 0);
 const meter = (t, pct, w) => div().w(w).h(4).flex_none().rounded(2).bg(t.border)
   .child(div().h(4).rounded(2).bg(fullness(t, pct)).w(Math.max(2, Math.round((w * Math.min(pct, 100)) / 100))));
@@ -722,7 +725,7 @@ export default class Agents extends View {
       .when(Boolean(s.name), (el) => el.child(div().min_w(0).truncate().child(s.name)))
       .when(pct != null, (el) => el
         .when(!short, (el) => el.child(meter(t, pct, 26)))
-        .child(div().flex_none().text_color(pct >= 70 ? fullness(t, pct) : t.dim).child(`${pct}%`)))
+        .child(div().flex_none().text_color(pct >= CONTEXT_WARN ? fullness(t, pct) : t.dim).child(pctText(pct))))
       .when(pct == null && s.used != null, (el) => el.child(div().flex_none().child(tokens(s.used))))
       .when(s.compactions > 0, (el) => el.child(h_flex().flex_none().gap(2).items_center()
         .child(svg("mods/ws-agents/compacted.svg").size(10))

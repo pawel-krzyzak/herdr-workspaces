@@ -151,8 +151,8 @@
 // mod.clone itself rewrote the icon paths from mods/files/ to mods/ws-files/.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView, InputState, Input, Popup, ScrollHandle, h_resizable, resizable_panel } from "gpui-base";
-import { spaces, panes, focused, readTextFile, writeTextFile, watchFolder, theme, settings, window, props, shared, setShared, checking, machines, home, appHome, closeOverlay, openOverlay, run, nextCommand, notify } from "herdr";
-import { exec, hostPlatform, inWsl, fs } from "./posix.js";
+import { spaces, panes, focused, readTextFile, writeTextFile, theme, settings, window, props, shared, setShared, checking, machines, home, appHome, closeOverlay, openOverlay, run, nextCommand, notify } from "herdr";
+import { exec, hostPlatform, inWsl, fs, watchFolder } from "./posix.js";
 // The opener's platform: Herdr's WSL mode opens the distro's files with Windows apps (filesfacts' "wsl").
 const openerPlatform = () => (inWsl() ? "wsl" : hostPlatform() ?? "macos");
 import { locate, toRemember } from "./follow.js";

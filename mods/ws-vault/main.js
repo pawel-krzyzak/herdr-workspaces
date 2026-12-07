@@ -21,8 +21,8 @@
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, ScrollHandle } from "gpui-base";
-import { theme, shared, setShared, props, closeOverlay, home, appHome, readTextFile, writeTextFile, run, window, watchFolder, checking } from "herdr";
-import { exec } from "./posix.js";
+import { theme, shared, setShared, props, closeOverlay, home, appHome, readTextFile, writeTextFile, run, window, checking } from "herdr";
+import { exec, watchFolder } from "./posix.js";
 import { parseMeta, exampleFor, lastUsedLabel, expiryDetail, TTL_CHOICES } from "./vaultfacts.js";
 import { vaultSetting, featureOn } from "./settingsfacts.js";
 import { cookiesInit, cookiesRender, cookiesClose } from "./cookies.js";

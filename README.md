@@ -656,7 +656,8 @@ says how), or by hand:
    secrets, `herdr-ws-account` keeps each agent's accounts (Settings > Accounts),
    `herdr-ws-skills` shares skills between agents (Settings > Skills),
    `herdr-ws-icon` changes Herdr's icon (Settings > App icon),
-   `herdr-ws-spec` lists, checks and records a workspace's decisions (Specs) and
+   `herdr-ws-spec` lists, checks and records a workspace's decisions (Specs),
+   `herdr-ws-heavy` runs tests and builds through a queue and a memory cap (Settings > Agents > Machine load) and
    `herdr-ws-browser` is their headless browser (all but `herdr-ws-icon` need Node 20 or newer;
    the browser also `herdr-ws-browser engine install` once):
    ```sh
@@ -670,6 +671,7 @@ says how), or by hand:
    ln -s ~/.config/herdr-app/mods/ws-switcher/bin/herdr-ws-icon ~/.local/bin/
    ln -s ~/.config/herdr-app/mods/ws-switcher/bin/herdr-ws-browser ~/.local/bin/
    ln -s ~/.config/herdr-app/mods/ws-switcher/bin/herdr-ws-spec ~/.local/bin/
+   ln -s ~/.config/herdr-app/mods/ws-switcher/bin/herdr-ws-heavy ~/.local/bin/
    ```
    ```json
    { "programs": { "claude": { "run": ["herdr-ws-agent", "claude"] },
@@ -772,7 +774,15 @@ replaced or took out, `skills.sha256` for the skills it copied, and
 the package and, when Herdr is missing, releases.herdr.dev.
 
 **What it touches:** it reads `~/.herdr/workspaces` and the folders of
-each workspace's root. The `foreman` preset writes its plan under
+each workspace's root. Machine load (`herdr-ws-heavy`, Settings > Agents > Machine load,
+the status bar's Load chip) keeps its mode in `~/.herdr/heavy/mode` and the commands it runs in
+`~/.herdr/heavy/slots/` (and who waits or runs in `~/.herdr/heavy/queue/<pid>.json`, which the sidebar's Load row shows), reads `"machine"` in `~/.herdr/settings.jsonc`, and on Linux with
+systemd runs each heavy command in a `systemd-run --user --scope` with a memory cap; Light mode
+also sets CPU and memory caps on your user's `app.slice` (`systemctl --user set-property
+--runtime`), and the switcher applies the saved mode's caps when it starts. Claude started by the
+launcher in a herdr-core terminal gets a PreToolUse hook that rewrites a heavy Bash command
+(tests, builds) to `herdr-ws-heavy -- bash -c '<command>'`; it never answers the permission
+question. The `foreman` preset writes its plan under
 `~/.herdr/scratch/` and starts `hand` terminals with `hc run`; those helpers
 edit the folders they are given, by their own tasks. Hand off's Second opinion
 starts the agent or preset you pick with `hc run` as a helper of the agent you
@@ -1075,7 +1085,7 @@ folder, only links). Removing a skill does the same with its own folder,
 leaves a folder in a skills repo alone, and takes the skill's entry out of the
 `npx skills` lock file. It keeps `~/.herdr/skills.json`
 (skills marked Claude only), `~/.herdr/skills-undo.json` (what Undo puts back) and
-`~/.herdr/skills.lock` while it writes.
+`~/.herdr/skills.lock` while it writes. It also reads each Claude account's own skills folder (from `~/.herdr/accounts.json`) and the skills Claude Code syncs for an organisation (`skills/synced`), read-only.
 
 Specs, only in a workspace whose `workspace.jsonc` has a `decisions` block (and
 while Specs is on in Settings > Experimental): `herdr-ws-spec` reads the decision files

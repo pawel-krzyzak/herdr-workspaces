@@ -799,6 +799,9 @@ tomlkey() {
 
 # How to use herdr-ws-browser, for agents that get the guide: browser/guide.md beside bin/.
 browserguide=$(dirname "$self")/../browser/guide.md
+# How to run heavy commands (herdr-ws-heavy's queue and caps), for agents that get the guide:
+# heavy/guide.md beside bin/.
+heavyguide=$(dirname "$self")/../heavy/guide.md
 # herdr-ws-spec, beside this script: the workspace's decisions block (Specs: Decisions).
 specbin=$(dirname "$self")/herdr-ws-spec
 # Whether agents are told about it: Lightpanda is there as herdr-ws-browser finds it
@@ -886,6 +889,15 @@ EOF
   elif [ ! -r "$browserguide" ]; then leftout "Browser guide: the ws-switcher mod has no browser/guide.md"
   elif [ -n "$bwhy" ]; then leftout "Browser guide: $bwhy"
   else leftout "Browser guide: the global guide already says how to use herdr-ws-browser"
+  fi
+  # herdr-ws-heavy, after it: while the command is beside this script, and not when the guide
+  # already says how to use it.
+  if [ -z "$noguide" ] && [ -r "$heavyguide" ] && [ -x "$(dirname "$self")/herdr-ws-heavy" ] &&
+    ! { [ -n "$guided" ] && told "$guide" | grep -q herdr-ws-heavy; }; then
+    addblock "Heavy commands (the ws-switcher mod's heavy/guide.md)" "$(told "$heavyguide")"
+  elif [ -n "$noguide" ]; then leftout "Heavy commands: they go with the global guide, which is left out"
+  elif [ ! -r "$heavyguide" ] || [ ! -x "$(dirname "$self")/herdr-ws-heavy" ]; then leftout "Heavy commands: the ws-switcher mod has no herdr-ws-heavy"
+  else leftout "Heavy commands: the global guide already says how to use herdr-ws-heavy"
   fi
   if [ -z "$ws" ]; then leftout "Workspace: none holds $cwd, so no instructions, brief, Specs or secrets"
   elif [ ! -r "$instructions" ]; then leftout "Workspace instructions: can't read ${instructions:-its file}"
@@ -1083,6 +1095,18 @@ if [ "$name" = claude ] && [ -z "$oneshot" ] && [ -n "${HC_TERMINAL_ID:-}" ] && 
   done
   [ -n "$statusline" ] && sline="{\"type\":\"command\",\"command\":\"$(json "'$statusline'")\"}"
 fi
+# Heavy commands: Claude in a herdr-core terminal gets a PreToolUse hook that hands tests and
+# builds to herdr-ws-heavy (a queue across agents and a memory cap per command; see its --help).
+# It only rewrites the command: the permission question is about the command as written. Not
+# where the command's own settings are a file or bring hooks, nor with "machine": { "hook": false }
+# (the hook reads that itself), nor with HERDR_WS_HEAVY_HOOK=off.
+heavyhook=
+if [ "$name" = claude ] && [ -n "${HC_TERMINAL_ID:-}" ] && [ -n "${HC_TERMINAL_SOCKET:-}" ] && [ "${HERDR_WS_HEAVY_HOOK:-}" != off ]; then
+  hh=$(dirname "$self")/herdr-ws-heavy-hook
+  if [ -x "$hh" ] && { [ -z "$ownset" ] || [ -n "$inline" ]; }; then
+    case "$own" in *'"hooks"'*) ;; *) heavyhook="\"PreToolUse\":[{\"matcher\":\"Bash\",\"hooks\":[{\"type\":\"command\",\"command\":\"$(json "'$hh'")\",\"timeout\":10}]}]" ;; esac
+  fi
+fi
 # Pi's numbers, the same way: in a herdr-core terminal it loads the extension
 # herdr-stats.ts (in ../pi beside this script), which keeps them. Not in a print run.
 if [ "$name" = pi ] && [ -n "${HC_TERMINAL_ID:-}" ] && [ -n "${HC_TERMINAL_SOCKET:-}" ]; then
@@ -1133,7 +1157,11 @@ fi
 # in its own top-level "permissions", or in a new one.
 withextras() {
   s=$1 add=
-  [ -n "$hooks" ] && add="\"hooks\":$hooks"
+  allhooks=$hooks
+  if [ -n "$heavyhook" ]; then
+    if [ -n "$allhooks" ]; then allhooks="${allhooks%\}},$heavyhook}"; else allhooks="{$heavyhook}"; fi
+  fi
+  [ -n "$allhooks" ] && add="\"hooks\":$allhooks"
   [ -n "$sline" ] && add=${add:+$add,}"\"statusLine\":$sline"
   [ -n "$rcoff" ] && add=${add:+$add,}"\"remoteControlAtStartup\":false"
   if [ -n "$dirs" ]; then
@@ -1171,7 +1199,7 @@ withextras() {
   esac
 }
 new=
-if [ -n "$hooks$dirs$sline$rcoff" ]; then
+if [ -n "$hooks$heavyhook$dirs$sline$rcoff" ]; then
   base=$own
   [ -n "$ownset" ] || base='{}'
   new=$(withextras "$base")

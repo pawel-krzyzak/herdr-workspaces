@@ -29,7 +29,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextareaState, Textarea, Popup, ScrollHandle } from "gpui-base";
 import { theme, shared, setShared, props, openOverlay, closeOverlay, home, appHome, checking, readTextFile, writeTextFile, notify, spaces, panes, focused, window, knownAgents } from "herdr";
 import { exec, hostPlatform } from "./posix.js";
-import { ACCOUNT_AGENTS, accountValue, accountChoices, showAccounts, workspaceAccount } from "./pinfacts.js";
+import { ACCOUNT_AGENTS, accountValue, accountChoices, showAccounts, workspaceAccount, startAccountLine } from "./pinfacts.js";
 import { KNOBS, words, joinWords, programOf, flagValue, configValue, withFlag, withEffort, swapProgram, configModels, listable, keptModels, listModels, shownModels, SHORT_LIST, typeahead, markSegments } from "./knobs.js";
 // The system's trash by its name: the Recycle Bin on Windows, the Trash elsewhere.
 const trashName = () => (hostPlatform() === "windows" ? "Recycle Bin" : "Trash");
@@ -460,6 +460,9 @@ export default class Presets extends View {
       : shown ? `A new tab in “${shown.name}”, in ${tilde(focused()?.cwd || shown.folder || "~")}` : "A new space in the workspace's root";
     const launcher = shared("workspaces.launcher") === true;
     const system = launcher && ["claude", "codex", "agy", "pi"].includes(programIn(preset?.command));
+    // The account it starts on (pinfacts.js): only the launcher starts on one, in its order.
+    const acctAgent = launcher && ACCOUNT_AGENTS.includes(programIn(preset?.command)) ? programIn(preset?.command) : null;
+    const onAccount = acctAgent ? startAccountLine(acctAgent, { pinned: preset?.account, workspace: workspaceAccount(this.def(), acctAgent), listed: this.accounts?.[acctAgent] ?? null }) : "";
     const button = (id, text, primary, action) => h_flex().id(id).h(32).px(14).items_center().rounded(8).border_1()
       .border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
       .text_size(12.5).font_medium().cursor_pointer().hover((s) => s.opacity(0.88)).on_click(action).child(text);
@@ -498,7 +501,7 @@ export default class Presets extends View {
         .child(this.closeX(t, "start-x", (cx) => leave(cx, "x"))))
       .when(Boolean(preset.description), (el) => el.child(div().text_size(12.5).text_color(t.muted).child(preset.description)))
       .child(div().text_size(11.5).text_color(t.dim).font_family("JetBrains Mono").child(preset.command))
-      .child(div().text_size(11.5).text_color(t.dim).child(where))
+      .child(div().text_size(11.5).text_color(t.dim).child(onAccount ? `${where} · ${onAccount}` : where))
       .child(div().pt(4).text_size(11.5).text_color(t.dim).child(system
         ? "Task: its first message. Its instructions are already in as system instructions."
         : "Task: sent after its instructions, in the same first message."))

@@ -40,8 +40,8 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, machines, panes, run, openOverlay, hc, theme, shared, setShared, watchFolder, window, layout, home, settings } from "herdr";
-import { exec } from "./posix.js";
+import { spaces, machines, panes, run, openOverlay, hc, theme, shared, setShared, window, layout, home, settings } from "herdr";
+import { exec, watchFolder } from "./posix.js";
 import { repoName, spaceAvatar, sameAsName } from "./names.js";
 import { placeKey, parsePlaceKey, cwdByTab, placeFromMap, whereFromMap, orderingKey, dueKeys } from "./spacefacts.js";
 

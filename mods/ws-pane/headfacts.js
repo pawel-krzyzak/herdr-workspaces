@@ -170,4 +170,5 @@ export function titleCut(title, { width, icon = true, status = null, buttons = 0
 
 // The context number's color: plain under 70%, a warning from 70%, the blocked color from 85% (the
 // Agents list's fullness()). Answers a theme key.
-export const fullnessKey = (pct) => (pct >= 85 ? "blocked" : pct >= 70 ? "ansi3" : "muted");
+export const CONTEXT_WARN = 40;
+export const fullnessKey = (pct) => (pct >= 85 ? "blocked" : pct >= CONTEXT_WARN ? "working" : "muted");

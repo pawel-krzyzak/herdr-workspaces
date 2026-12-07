@@ -89,14 +89,18 @@ export function cellTip(name, cell) {
 const byName = (a, b) => String(a.name).localeCompare(String(b.name));
 const matches = (s, q) => !q || String(s.name).toLowerCase().includes(q) || String(s.description ?? "").toLowerCase().includes(q);
 
-// The This Mac scope's sections: gaps first, then (drawn by the page) the problems, every agent,
-// kept for Claude only, and the plugin and built-in ones (read-only). Each sorted by name.
+// A read-only row from a Claude account's own folder or a folder the organisation syncs.
+export const isOtherFolder = (s) => s?.source === "account" || s?.source === "synced";
+
+// This computer's scope's sections: gaps first, then (drawn by the page) the problems, every agent,
+// kept for Claude only, the plugin and built-in ones and those of other folders (both read-only). Each sorted by name.
 export function sectionsOf(list) {
   const skills = Array.isArray(list?.skills) ? list.skills : [];
-  const out = { gaps: [], every: [], claudeOnly: [], readOnly: [] };
+  const out = { gaps: [], every: [], claudeOnly: [], readOnly: [], others: [] };
   for (const s of skills) {
     if (!s || !s.name) continue;
-    if (s.readOnly) out.readOnly.push(s);
+    if (s.readOnly && isOtherFolder(s)) out.others.push(s);
+    else if (s.readOnly) out.readOnly.push(s);
     else if (s.claudeOnly) out.claudeOnly.push(s);
     else if (s.gap) out.gaps.push(s);
     else out.every.push(s);
@@ -109,7 +113,7 @@ export function sectionsOf(list) {
 export function searched(list, query) {
   const q = String(query ?? "").trim().toLowerCase();
   const s = sectionsOf(list);
-  const all = [...s.gaps, ...s.every, ...s.claudeOnly, ...s.readOnly];
+  const all = [...s.gaps, ...s.every, ...s.claudeOnly, ...s.readOnly, ...s.others];
   return { rows: all.filter((x) => matches(x, q)), of: all.length, q: String(query ?? "").trim() };
 }
 export function searchFoot(found, of, q) {
@@ -383,6 +387,11 @@ export function repoDirs(def) {
   const dirs = [def.root, ...(Array.isArray(def.folders) ? def.folders : [])].filter((d) => typeof d === "string" && d);
   return [...new Set(dirs)];
 }
+
+// The other folders' section's foot.
+export const OTHERS_FOOT = ["Skills in a Claude account's own folder and skills your organisation syncs. Listed read-only: change them in that folder."];
+// The scope chip for the home folder's skills: macOS says Mac.
+export const homeScopeLabel = (platform) => (platform === "macos" ? "This Mac" : "This computer");
 
 // The read-only section's foot: what it holds, then the answer's notes (Gemini's).
 export function readOnlyFoot(list) {

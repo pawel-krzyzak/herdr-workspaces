@@ -209,13 +209,14 @@
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, ScrollHandle, TextareaState, Textarea } from "gpui-base";
-import { spaces, panes, machines, run, theme, shared, setShared, props, openOverlay, closeOverlay, home, appHome, layout, watchFolder, readTextFile, writeTextFile, pickFolder, notify, window, nextCommand, focused, updates, checking, hc } from "herdr";
-import { exec, hostPlatform, inWsl, fs } from "./posix.js";
+import { spaces, panes, machines, run, theme, shared, setShared, props, openOverlay, closeOverlay, home, appHome, layout, readTextFile, writeTextFile, pickFolder, notify, window, nextCommand, focused, updates, checking, hc } from "herdr";
+import { exec, hostPlatform, inWsl, fs, watchFolder } from "./posix.js";
 import { Runner, runnerDir, globalDir, parseAutomation, exists } from "./automations.js";
 import { investigateTask, claudeTranscript, providerOf } from "./runfacts.js";
 import { PrWatcher } from "./prs.js";
 import { GhWatcher } from "./ghboard.js";
 import { Scratch, isScratch, scratchDef, scratchLabel, scratchWhen, scratchDeleteButton, scratchRoot, keepPending, commandFailTitle } from "./scratch.js";
+import { workspaceAccountTag } from "./pinfacts.js";
 import { dir, expand, tilde, under, base, subdirs, parseJsonc, loadDefs, loadOrder, orderFile, templatesDir, loadPresetDir, presetsFor, presetLaunch, withTask, notesOnly } from "./defs.js";
 import { arrange, move as moveRow, groupOf, groupName, renamed, withGroup, orderText, workspaceTip, spacesCount } from "./arrange.js";
 import { buildSettings, loadFallback, isLoadFallback, checkVerdict, CHECK_SH, COPY_SH, hash, SOURCE as SETTINGS_SOURCE, TARGET as SETTINGS_TARGET } from "./settingsbuild.js";
@@ -233,6 +234,18 @@ import { STATE_KEY as UPDATES_KEY, ASK_KEY as UPDATES_ASK, ASK_WAIT, LOOKUP_SH, 
 // The system's trash by its name: the Recycle Bin on Windows, the Trash elsewhere.
 const trashName = () => (hostPlatform() === "windows" ? "Recycle Bin" : "Trash");
 
+// Settings > Accounts' store (~/.herdr/accounts.json), read at start and every 30 s by each copy, for the
+// account tag a workspace with its own account shows (pinfacts.js workspaceAccountTag).
+let accountStore = null;
+async function readAccountStore() {
+  const text = await readTextFile(`${home()}/.herdr/accounts.json`).catch(() => null);
+  try { accountStore = text ? JSON.parse(text) : null; } catch { accountStore = null; }
+}
+// A workspace's account tag: the account's label, small and dim (ws-agents' accountWord), with its tooltip.
+const accountTag = (d, t, id) => {
+  const a = d ? workspaceAccountTag(d, accountStore, home()) : null;
+  return a ? div().id(id).flex_none().max_w(76).truncate().text_size(10).text_color(t.dim).tooltip(a.tip).child(a.tag) : null;
+};
 const SETTLE = 1500; // ms a new space's first terminal takes to report its folder
 // The views: a workspace's (Board, Worktrees, History, Notes, Specs) and a space's (Changes, Files: space).
 // The layout holds each once, as the block `screen-<key>` in the `screens` column of `center`.
@@ -443,14 +456,19 @@ function placeOf(s, ps) {
 }
 
 // The workspace a folder belongs to: the most specific root or folder holding it.
-function match(path, defs) {
+// prefer: a workspace id that wins a tie it is part of (the shown one, for a space made there).
+function match(path, defs, prefer = null) {
   // The longest root or folder holding it; on a tie a workspace's root wins over another's listed folder
-  // (a workspace made inside a folder an older one lists keeps what is under its own root).
+  // (a workspace made inside a folder an older one lists keeps what is under its own root), then `prefer`
+  // (a library listed by several workspaces joins the one it was opened from).
   let best = null, length = -1, rooted = false;
   for (const d of defs) for (const f of [d.root, ...d.folders]) {
     if (!inFolder(d, path, f)) continue;
     const root = f === d.root;
-    if (f.length > length || (f.length === length && root && !rooted)) { best = d; length = f.length; rooted = root; }
+    if (f.length > length || (f.length === length && root && !rooted) ||
+      (f.length === length && root === rooted && prefer && d.id === prefer && best?.id !== prefer)) {
+      best = d; length = f.length; rooted = root;
+    }
   }
   if (best) return best.id;
   const trees = `${home()}/.herdr/worktrees/`;
@@ -548,6 +566,10 @@ export default class Workspaces extends View {
     this.handle = cx.focus_handle();
     // The layout's empty block (beside the work column in the `center` stack): it only draws.
     if (props()?.empty) return;
+    if (!checking()) {
+      cx.spawn(async (cx) => { await readAccountStore(); cx.notify(); });
+      cx.timer.every(30000, (cx) => cx.spawn(async (cx) => { await readAccountStore(); cx.notify(); }));
+    }
     if (props()?.popup) {
       this.handle.focus();
       if (!checking()) setShared(SWITCHER_MENU, { overlay: props()?.overlay ?? null, at: Date.now() });
@@ -715,17 +737,6 @@ export default class Workspaces extends View {
         if (this.mine()) this.reload(cx);
       }
     });
-    // A safety net under the three watches: a watch can stop answering without failing (its promise
-    // left pending after a WSL interop outage), so edits would wait for a restart. Every 30 s the
-    // workspaces and presets are read again (reload() and reloadPresets() share only what changed), not
-    // while the window is hidden (shown again, the next tick reads), and the runner looks at its inbox
-    // and boards as a watch event would have it do.
-    if (!checking()) cx.timer.every(30000, (cx) => {
-      if (this.mine()) this.runner.changed([dir()], cx);
-      if (window()?.visible === false) return;
-      this.reload(cx);
-      this.reloadPresets(cx);
-    });
     // herdr-core's templates: the global presets. The folder may not exist yet.
     cx.spawn(async (cx) => {
       for (;;) {
@@ -747,6 +758,8 @@ export default class Workspaces extends View {
       setShared("workspaces.switcher.alive", { at: Date.now() });
       cx.timer.every(5000, () => setShared("workspaces.switcher.alive", { at: Date.now() }));
       this.updateInit(cx);
+      // Machine load: the saved mode's caps again (a restart drops them; herdr-ws-heavy apply is quiet).
+      exec(`${appHome()}/mods/ws-switcher/bin/herdr-ws-heavy`, ["apply"], { timeout: 20000, cwd: home() }).catch(() => {});
     }
     cx.timer.every(500, (cx) => { this.sync(); this.requests(cx); this.notif.tick(); this.followFeatures(); this.followBeside(cx); if (this.mine()) { this.runner.tick(cx); if (this.features.on("board")) { this.prs.tick(cx); this.gh.tick(cx); } if (this.features.on("specs")) this.tell.tick(cx); } this.scratch.tick(cx); if (spaces().some((s) => !this.known.has(s.id))) cx.notify(); });
   }
@@ -1285,7 +1298,7 @@ export default class Workspaces extends View {
       }
       const fresh = !this.known.has(s.id);
       if (fresh && now - (this.born[s.id] ??= now) < SETTLE) continue;
-      const hit = s.machine ? null : match(placeOf(s, ps), defs);
+      const hit = s.machine ? null : match(placeOf(s, ps), defs, fresh ? active : null);
       if (hit) { assigned[s.id] = hit; changed = true; }
       else if (fresh && active) { assigned[s.id] = active; changed = true; }
       this.known.add(s.id);
@@ -1818,6 +1831,7 @@ export default class Workspaces extends View {
         .hover((s) => s.bg(t.hover)).on_mouse_down("left", press).on_click(open)
         .child(mark(active, defs, t, 20))
         .child(div().id("ws-current-name").flex_1().min_w(0).truncate().font_medium().text_color(t.foreground).when(!up, (el) => el.tooltip(active?.name ?? "All spaces")).child(active?.name ?? "All spaces"))
+        .when(Boolean(accountTag(active, t, "ws-current-acct")), (el) => el.child(accountTag(active, t, "ws-current-acct")))
         .child(svg("mods/workspace-chrome/chevron-down.svg").size(11).flex_none().text_color(t.dim)));
   }
 
@@ -2705,6 +2719,7 @@ export default class Workspaces extends View {
         .text_color(d.error ? t.dim : t.foreground)
         .tooltip(d.error ? `workspace.jsonc: ${d.error} · right-click for more` : workspaceTip(tilde(d.root), mine.length, status))
         .child(mark(d, defs, t, 18)).child(div().flex_1().min_w(0).truncate().child(d.name))
+        .when(!d.error && Boolean(accountTag(d, t, `ws-acct-${d.id}`)), (el) => el.child(accountTag(d, t, `ws-acct-${d.id}`)))
         // A workspace.jsonc that doesn't read: "config error" in red where its count is (the tooltip says why).
         .child(d.error ? hint(div().text_color(t.blocked).child("config error"), check(active?.id === d.id), digit(digits.push(d.id) - 1))
           : hint(statusMark(status, t), String(mine.length), check(active?.id === d.id), digit(digits.push(d.id) - 1))),
