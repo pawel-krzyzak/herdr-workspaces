@@ -22,12 +22,21 @@ needs you elsewhere is in the tab bar's bell (below), not on the switcher.
 
 - **New space**: a click on the Spaces + makes one in the workspace's root. Hold
   it (or right-click) to name the space and choose its folder.
-- **Scratch**, always last in the switcher, holds throwaway spaces for ideas that
+- **Active**, at the top of the switcher, lists the one you're in first, then the
+  workspaces where an agent is blocked, done or working and the last three you
+  visited, and they aren't drawn again in their groups below (in Scratch, the
+  scratch space you're in is the first row instead). The switcher opens
+  on the row after yours, so Enter goes where you're needed; the rest of the
+  list stays as you arranged it, the ones with no space open quieter. Typing in the filter puts the busiest matches first.
+  Previous workspace and Next active workspace in the command palette switch
+  without opening it (back and forth, or round the ones with an agent at work).
+- **Scratch**, a link at the foot of the switcher (its + makes one), holds throwaway spaces for ideas that
   belong to no project. You name each one as you make it, and it gets a fresh
   folder carrying that name, tidied away when you're done unless you keep it.
 - **Hide** a workspace you don't use now (its right-click, or the gear): it moves
-  under a folded Hidden (N) at the bottom of the switcher, and comes back in its
-  place while it's shown or has a space open. The filter still finds it.
+  under Hidden, a link at the foot of the switcher, even with spaces open,
+  and shows in Active only while it's shown or an agent in it is blocked or done.
+  The filter still finds it.
 - **Instructions**: a workspace's `AGENTS.md` goes to the agents you start
   there (Claude Code, Codex, Antigravity and Pi). A `BRIEF.md` beside it, where the work stands today, goes with it, and
   `~/.herdr/AGENTS.md` is a guide for the agents of every workspace. The workspace
@@ -135,6 +144,30 @@ needs you and blue for unread updates only.
   (or Backspace) closes it; what still waits on you comes back the next time.
 - **It remembers** across restarts, the background runner's news from while
   Herdr was closed included.
+
+### Needs you
+
+![Needs you, everything waiting on you in five sections](previews/inbox.png)
+
+**Open full list** at the top of the bell's list (or **Show Needs you** in the
+command palette) shows everything waiting on you, full size, in five sections
+with their counts: blocked agents and failed runs (a run that failed, ended
+without an outcome or didn't start stays until you've read it in the bell),
+checks and scripts to allow, specs and decisions waiting for you, cards in Review with their unchecked
+To try steps, and pull requests needing attention. **This workspace |
+Everywhere** picks the scope.
+
+- **One click goes there**: the agent's terminal, the automation, Specs on the
+  spec or decision, the card lit on its board, the pull request's page.
+- **Answer in place**, with the bell's own checks: Show & Allow, Reply,
+  Investigate. Accept and Decline stay in Specs.
+- **Tick To try steps**: a card's checklist is right there, and a click ticks
+  the step in the card's file, never over a change made meanwhile.
+- **From a terminal or an agent**: `herdr-ws-inbox` prints the same sections
+  (`--all` for every workspace, `--json` for scripts), so an agent can answer
+  "what is waiting for me?".
+
+The bell keeps its own two groups and its count as they were.
 
 ### A task board
 
@@ -275,7 +308,8 @@ Experimental (or set `"experimental": { "specs": true }` in
 `~/.herdr/settings.jsonc`). It has been tried on one feature in one workspace with
 one agent; keeping decisions in a repo through a pull request and reviewing a pull
 request against a spec haven't run against GitHub yet; only an agent's own rules
-stop it accepting or checking in your name; and Maps isn't built. While it's off,
+stop it accepting or checking in your name; and Maps hasn't drawn a real
+workspace's map with an agent yet. While it's off,
 nothing of Specs shows or runs, and agents are told nothing about it.
 
 Once it's on, it's still off until you turn it on for a workspace: the workspace
@@ -329,6 +363,18 @@ each new pull request against the decisions.
 - **Docs, the tab**: the documents specs quote (**+ Add** copies files into the
   workspace's documents folder), which spec quotes what, and whether each quote
   is still there.
+- **Maps, the tab**: the workspace's architecture as [Archify](https://github.com/tt-a1i/archify)
+  maps (Apache-2.0, unmodified). **Install Archify** downloads it once from GitHub
+  into `~/.herdr/maps` for every workspace (no npm). **Make a map…** starts an agent
+  that maps the code (in each repo's `docs/maps` on a branch of its own, or in the
+  workspace's folder); each part lists the decisions that cover it, their reviews'
+  Goes against and the specs that change it, and **Open in browser** opens the map
+  with those decisions stamped on. **Update map** when the code has moved on (a map
+  says how many commits it's behind).
+- **Visual changes**: a spec can carry Archify diagrams of what it changes (parts,
+  flows, states, schemas marked added, modified or removed) beside its spec.md,
+  drawn while it's shaped or later with **Visualize changes…**; Specs lists them
+  and opens each in the browser.
 
 ### Automations
 
@@ -399,8 +445,8 @@ cuts the work into steps of one or two tool calls, and gives each to a fresh
 **hand** worker. It reads every stop, resumes the smallest missing step, halves
 it if it is stopped again, and does it itself after a third. It also takes
 Claude's "switch to Opus" offer for you. A **hand** works in Sonnet at low
-effort and keeps its answer to a line or two; **hand-strong** is the same on Opus
-at high effort, for a step Sonnet got wrong.
+effort and keeps its answer to a line or two (escalating with
+`--model opus --effort high --preset hand` when Sonnet gets a step wrong).
 
 The other three are for what an agent would otherwise hand to a subagent of its
 own, where you can't watch it or type to it:
@@ -664,7 +710,7 @@ that copy.
 Or ask your agent to add this layout (Herdr's own guide, `~/.config/herdr-app/AGENTS.md`,
 says how), or by hand:
 
-1. Copy `layouts/workspaces.json` to `~/.config/herdr-app/layouts/` and the twenty-three
+1. Copy `layouts/workspaces.json` to `~/.config/herdr-app/layouts/` and the twenty-four
    folders in `mods/` to `~/.config/herdr-app/mods/` (rename them if a name is taken).
 2. For agent instructions from the + menu, put the launcher on your `PATH` and
    point Herdr's `~/.config/herdr-app/programs.json` at it. `herdr-ws-run` starts automations from other
@@ -675,7 +721,8 @@ says how), or by hand:
    `herdr-ws-skills` shares skills between agents (Settings > Skills),
    `herdr-ws-icon` changes Herdr's icon (Settings > App icon),
    `herdr-ws-spec` lists, checks and records a workspace's decisions (Specs),
-   `herdr-ws-heavy` runs tests and builds through a queue and a memory cap (Settings > Agents > Machine load) and
+   `herdr-ws-heavy` runs tests and builds through a queue and a memory cap (Settings > Agents > Machine load),
+   `herdr-ws-inbox` lists what's waiting for you (`--all` for every workspace) and
    `herdr-ws-browser` is their headless browser (all but `herdr-ws-icon` need Node 20 or newer;
    the browser also `herdr-ws-browser engine install` once):
    ```sh
@@ -690,6 +737,8 @@ says how), or by hand:
    ln -s ~/.config/herdr-app/mods/ws-switcher/bin/herdr-ws-browser ~/.local/bin/
    ln -s ~/.config/herdr-app/mods/ws-switcher/bin/herdr-ws-spec ~/.local/bin/
    ln -s ~/.config/herdr-app/mods/ws-switcher/bin/herdr-ws-heavy ~/.local/bin/
+   ln -s ~/.config/herdr-app/mods/ws-switcher/bin/herdr-ws-heavy-hook ~/.local/bin/
+   ln -s ~/.config/herdr-app/mods/ws-switcher/bin/herdr-ws-inbox ~/.local/bin/
    ```
    ```json
    { "programs": { "claude": { "run": ["herdr-ws-agent", "claude"] },
@@ -712,7 +761,7 @@ says how), or by hand:
    ```
 4. Switch to it: `herdr-app do layout.switch '{"name":"workspaces"}'`
    (`ctrl-shift-l` cycles back).
-5. Open the switcher and pick **New workspace from a folder…**. The Board tab, at
+5. Open the switcher and pick **New workspace…** at its foot. The Board tab, at
    the left of the tab bar, opens the workspace's board.
 6. To start from the examples, copy them where Herdr reads them:
    - presets for every workspace: `examples/presets/*.md` to
@@ -819,7 +868,7 @@ or change its group, its `AGENTS.md` or `BRIEF.md` when you open one that isn't
 there yet from the workspace menu (a starter comment), its `AGENTS.md` or
 `~/.herdr/AGENTS.md` when you add a rule (one list item; the guide is first made from
 its starter when there is none), `~/.herdr/workspaces/.order.json` when you drag, fold, hide or unhide in
-the switcher, `~/.herdr/agent-menu.json` (the agents you hide from the +
+the switcher and each time you switch workspace (`recent`: the ones visited last), `~/.herdr/agent-menu.json` (the agents you hide from the +
 menu) when you hide one or bring it back,
 task files in `~/.herdr/workspaces/<id>/tasks/` and automation files in
 `~/.herdr/workspaces/<id>/automations/` and `~/.herdr/automations/` (the
@@ -851,7 +900,13 @@ go into the run's record, for the bell). The bell keeps its log, what you read o
 and the news only a notification said, in `~/.herdr/notifications.json`. Its Allow reads the
 automation's file again before it allows; its Reply reads the agent's screen with `hc read`
 while it's open and types your answer in with `hc send --force` (after reading the screen
-again: nothing is typed if it changed or shows a menu). Deleting a workspace, a task or an
+again: nothing is typed if it changed or shows a menu). Needs you does the same through the
+same checks, and while it's shown reads each workspace's `tasks/` folder (one `sh` listing the cards
+with their text) every 20 seconds and runs `herdr-ws-spec list` and `spec list` where Specs is on
+every minute; a click on a To try step writes that one line of the card's file, only while the
+file is the text it read. `herdr-ws-inbox` only reads: `hc ls`, `~/.herdr/runner/` (`state.json`,
+`automations.json`, `prs.json`), Herdr's `shared.json`, `~/.herdr/notifications.json`, the
+workspaces' task files, and `herdr-ws-spec`. Deleting a workspace, a task or an
 automation (after a confirmation) moves it to the Trash, and so does wiping an
 agent from the Agents list's right-click menu: that Claude Code or Pi
 conversation's transcript and the folders Claude keeps for it under
@@ -932,7 +987,9 @@ branch, which reaches the repo's remote: on Refresh, when a tab or pane of it op
 every 5 minutes per repo while it's shown full size. Update on a row fetches the base and runs
 `git merge --no-edit` in that worktree (`git merge --abort` when it conflicts); it never pushes.
 Hand to agent types a message into the agent in that worktree with `hc send`, or starts your
-board's agent there. Removing a worktree there (after a confirmation)
+board's agent there. Mark ready on a row whose pull request is a draft (or Mark N ready on
+the ticked ones) runs `gh pr ready <number>` in its repo with your login, which changes that
+pull request on GitHub; only on that click. Removing a worktree there (after a confirmation)
 deletes its folder with `git worktree remove`; the branch stays. On a branch with commits its
 base lacks, Changes reads `origin`'s default branch and the count (`git remote`, `symbolic-ref`,
 `rev-list`) and asks `gh pr list --head` with your login whether it has a pull request: when the
@@ -1193,10 +1250,17 @@ nothing; `spec review <id> --batch <file>` appends a review's answers to
 `reviews.jsonl` in one write (a failure case's, `spec review <id> F<n>`, goes there too); `spec start` runs `hc get` on the
 row's terminal to know whether its agent is still there, reads the folder's branch
 with `git`, and runs `spec cards`' own steps when the spec has no card or the slice
-no row yet. The board and its task dialog, moving a spec card to the last column,
+no row yet. `herdr-ws-spec spec sync` (run by an agent or by you) reaches GitHub
+through `gh` (`gh pr list --head <branch> --state all` and `gh pr view`, in each
+row's repo folder, with your gh login), runs `git rev-list` there for commits after
+a merged head, and with `--apply` writes the card's rows and `status:` the same way,
+in one write under that lock; when GitHub can't be read it writes nothing. The board and its task dialog, moving a spec card to the last column,
 set its rows' Status there in the same write; the pull request watch, on a merge,
-sets only the finished rows on the merged branch, and the card once every row is
-there. A row's click on
+reads the branch's pull requests with `gh pr list` and runs `git rev-list` in the
+row's repo, then sets the merged pull request's rows by `spec sync`'s rule (rows
+still in Doing too, unless held back), and the card once every slice of the spec has a row there (it
+reads the spec's file, `spec.md` in the workspace's specs folder or the repo's `docs/specs`, for its slice ids;
+with Specs off, which it reads from `workspace.jsonc` and `~/.herdr/settings.jsonc`, or no `spec:` line, once every row is there). A row's click on
 the board opens Specs on that spec (shared `workspaces.specs.open`). Specs reads the board's card files to count
 Build N slices… on the spec's card, runs `herdr-ws-spec spec cards --me` for Add to board, and
 asks the board (shared state) to open its start dialog on that card. With the Specs experiment on, the board's
@@ -1204,6 +1268,24 @@ start dialog also runs `herdr-ws-spec status` (when it opens and at Start) to re
 a workspace's own pick of who builds, and saves one made there with
 `herdr-ws-spec set agent build`, which writes `"agents": { "build": … }` in that
 workspace's `workspace.jsonc`.
+
+For maps (Specs > Maps, the same switches): `herdr-ws-spec map engine install`
+(Install Archify) reads `api.github.com` for the latest release of
+[Archify](https://github.com/tt-a1i/archify) and downloads its `archify.zip` from
+GitHub's releases (checked against GitHub's sha256, unpacked by Node in a staging
+folder, moved into place); it writes `~/.herdr/maps/` (`archify/`, `archify.json`,
+a short-lived `.install.lock`), runs no npm and writes no skills folder, and
+`engine uninstall` removes `~/.herdr/maps/archify` alone. `map list` and `show` read
+the Archify architecture files in the workspace's maps folder and each repo's
+`docs/maps`, and the JSON beside each spec.md, and run `git` reads (`rev-list
+--count`, `cat-file`, `ls-files`, `remote get-url origin`). `map render` and `open`
+(Open in browser, also for a spec's diagram with `--spec`) run `node` on Archify, with
+its update check off (no network), and write only
+`~/.herdr/workspaces/<id>/maps/.rendered/`, never a map, a spec or a repo; `open`
+hands the page to your browser (`open`, `xdg-open`, `cmd /c start`). Make a map,
+Update map and Visualize changes make git worktrees on `maps/…` or
+`spec/<slug>-visual` branches (main's checkout untouched) and start the `spec`
+preset's agent, which writes the maps or diagrams there.
 
 `herdr-ws-browser` keeps `~/.herdr/browser/` (`0700`): `bin/lightpanda`, which
 `engine install` downloads from Lightpanda's GitHub releases (checked against
@@ -1236,7 +1318,8 @@ launcher looks for Lightpanda (`HERDR_BROWSER_BIN`, `~/.herdr/browser/bin/`,
 `PATH`) and, when `~/.herdr/settings.jsonc` names `"browser"`, reads it with `node`.
 Besides that, these use the network: GitHub automations (`gh api` with your login, every
 2 minutes per watched repo), cards with a `pr:` or `branch:` line (`gh pr view`
-with your login, every minute per open pull request), the board's GitHub view
+with your login, every minute per open pull request; Mark ready on a card or in its task dialog, on a click,
+runs `gh pr ready <its link>`, which takes it out of draft on GitHub), the board's GitHub view
 (`gh api graphql` and `gh project list` with your login: the linked project board
 when its last read is over 10 minutes old and the view is open, and the items you
 took every 5 minutes; it only reads, writes the board's link into `workspace.jsonc`
@@ -1277,7 +1360,7 @@ mail too, watch the repo on GitHub for releases (Watch → Custom → Releases).
 - **You used the installer:** run the same line again (see Install). It
   replaces what changed and adds what's new.
 - **You copied the files as they are:** copy `layouts/workspaces.json` and the
-  twenty-three folders in `mods/` again, and do what the new versions' notes say
+  twenty-four folders in `mods/` again, and do what the new versions' notes say
   (a new script to link, say). Your workspaces, tasks, presets and automations
   live elsewhere and aren't touched.
 - **You or your agent changed them:** tell your agent "apply what's in this
@@ -1291,10 +1374,9 @@ Apache License 2.0. `ws-spaces`, `ws-agents`, `ws-tabs`, `ws-new-menu`,
 
 ## Working on it
 
-`AGENTS.md` is the checklist for a change (for you or your agent): what to update
-with it, the picture, how to release. What the mods share (copied files, shared
-keys, dialog keys) is in `docs/dev/shared.md`, and how to test (the sandbox, the
-unit checks) in `docs/dev/testing.md`; AGENTS.md says when to read which.
+`AGENTS.md` is the short checklist for a change (for you or your agent), and
+`sh scripts/check.sh` checks copied files (`scripts/copies.txt`), shared keys,
+syntax, pure modules, examples and drawings offline.
 
 Edit the live files in `~/.config/herdr-app`, then copy them here with
 `scripts/sync-from-home.sh`.

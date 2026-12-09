@@ -22,7 +22,8 @@
 // setup script in it if it has one (treescripts.js). Either way the
 // card moves to `start`, and the agent is asked to set `finish` when it's done.
 //
-// The same mod opens its task dialog: props { dialog: "task", workspace, task? , status? }.
+// The same mod opens its task dialog: props { dialog: "task", workspace, task? , status?, owner }
+// (owner: the board copy that opened it, which runs its Mark ready: shared "workspaces.board.mark", markfacts.js).
 //
 // Start with… beside a card's Start opens its other dialog, props { dialog: "start",
 // workspace, task, owner }: who runs it (the workspace's presets and the installed
@@ -89,9 +90,12 @@ import {
   groupIdFrom, groupTaken, styleOf, styleApplies, styleToShow,
 } from "./buildfacts.js";
 import { checksStart, checksToggle, checksKept, checkedPlan, droppedLine } from "./buildfacts.js";
+import { cardActions, cardMenuHeight, menuAt } from "./cardmenufacts.js";
 import { refusal, barState, keptSelection, selectsOnClick, REFUSAL_MS, FLASH_MS } from "./selectfacts.js";
 // Specs' Open on board: the card shown and its border lit for a moment (CARD_OPEN with mode "reveal").
 import { askStep, revealLit, revealTarget, cardIndex, listIndex, revealNeeds } from "./revealfacts.js";
+// Mark ready on a card's draft pull request: the card, its list row and the task dialog (shared "workspaces.board.mark").
+import { MARK_KEY, MARK_TIP, ASK_KEEP, isDraftPr, sigOf, markOf, pruned, pillLabel, markText, markWidths, pressOk, asksFor, askLeft, lastAt } from "./markfacts.js";
 // The system's trash by its name: the Recycle Bin on Windows, the Trash elsewhere.
 const trashName = () => (hostPlatform() === "windows" ? "Recycle Bin" : "Trash");
 import {
@@ -120,6 +124,8 @@ const ASK_AGAIN = { esc: "Press Esc again to close and drop what you typed.", x:
 // Which parent cards' slice rows are unfolded: the board's memory for the session, shared by its copies.
 const SLICES_OPEN = new Set();
 const START_WITH = "workspaces.board.start"; // Start with…'s dialog asks the board copy that opened it
+// A card's ⋯ menu (a popup of this mod) asks the board copy that opened it: { owner, file, act, column, at }.
+const MENU_ASK = "workspaces.board.menu";
 // Specs' Build N slices… asks the board to open its start dialog for a spec: { ws, file, spec: { id, title, file },
 // at, taken? }. file: the spec's one card (Specs offers Build only once it's on the board). Taken once by the
 // workspace's board, within 15 s.
@@ -564,7 +570,7 @@ export default class Board extends View {
     // Start with…: its dialog's tasks end when it closes, so this copy starts what it asks for.
     this.copyId = Math.random().toString(36).slice(2, 10);
     this.startAsked = shared(START_WITH)?.at;
-    if (!checking()) cx.timer.every(400, (cx) => { this.startWithAsked(cx); this.cardAsked(cx); this.buildAsked(cx); this.revealBeat(cx); this.pruneSel(cx); });
+    if (!checking()) cx.timer.every(400, (cx) => { this.startWithAsked(cx); this.menuAsked(cx); this.cardAsked(cx); this.buildAsked(cx); this.markAsked(cx); this.revealBeat(cx); this.pruneSel(cx); });
   }
 
   // A card the bell asked for (CARD_OPEN): its task dialog. Gone since: nothing (the bell said so).
@@ -661,6 +667,36 @@ export default class Board extends View {
       cx.notify();
       this.openBuild(found);
     });
+  }
+
+  // What a card offers in its column (cardmenufacts.js): its buttons, whether "Agent ended" shows, its menu.
+  actionsOf(task, b, ag = agents(), tm = terminals()) {
+    const a = agentOf(task, ag, tm);
+    return cardActions({ column: b.columns.includes(task.status) ? task.status : b.columns[0], live: Boolean(a?.live), ended: Boolean(a && !a.live),
+      tree: Boolean(task.treeThere), parent: !offersStart(this.slices, task) }, b);
+  }
+
+  // The card's menu, from its ⋯ (at: under it) or its right-click (at the pointer).
+  openCardMenu(task, at = null) {
+    const def = defOf(this.workspace);
+    if (!def) return;
+    const menu = this.actionsOf(task, boardOf(def)).menu;
+    openOverlay({ mod: "ws-board", kind: "popup", width: 230, height: cardMenuHeight(menu), ...(at ? { at } : {}),
+      props: { dialog: "menu", workspace: this.workspace, owner: this.copyId, task: { file: task.file, id: task.id, title: task.title }, menu } });
+  }
+
+  // A pick in a card's menu this copy opened: done on the card as it is now (a move, a start, a dialog).
+  menuAsked(cx) {
+    const ask = shared(MENU_ASK) ?? null;
+    if (!ask || ask.at === this.menuSeen) return;
+    this.menuSeen = ask.at;
+    if (ask.owner !== this.copyId || Date.now() - ask.at > 15000) return;
+    const task = this.tasks.find((x) => x.file === ask.file);
+    if (!task) { notify({ title: "Couldn't do that", body: "The card isn't on the board now.", level: "error" }); return; }
+    if (ask.act === "startwith") return this.openStartWith(task);
+    if (ask.act === "open") return this.openTask(task);
+    if (ask.act === "goto") return run("agent.focus", { terminal: task.terminal });
+    if (ask.act === "move" && ask.column && ask.column !== task.status) { this.move(task, ask.column, cx); cx.notify(); }
   }
 
   // A Start with… this copy opened: the card as it is now, started through start().
@@ -1142,7 +1178,7 @@ export default class Board extends View {
   openTask(task, status) {
     openOverlay({
       mod: "ws-board", kind: "dialog", width: 860, height: 620, modal: true,
-      props: { dialog: "task", workspace: this.workspace, status, task: task ? { ...task } : null },
+      props: { dialog: "task", workspace: this.workspace, status, task: task ? { ...task } : null, owner: this.copyId },
     });
   }
 
@@ -1372,18 +1408,19 @@ export default class Board extends View {
       .child(el).child(div().pl(left).pr(right).pb(6).child(fold)) : el.border_b(1).border_color(t.border));
     if (compact) {
       const area = this.agentArea(task, last, b, t, ag, tm, true);
-      return under(this.litRing(v_flex().id(`row-${task.id}`), task, t).flex_none().pl(14).pr(10).py(7).gap(5).cursor_pointer().when(picked, (el) => el.bg(t.selected)).when(!picked, (el) => el.hover((s) => s.bg(t.hover)))
+      return under(this.menuHost(this.litRing(v_flex().id(`row-${task.id}`), task, t), task).flex_none().pl(14).pr(10).py(7).gap(5).cursor_pointer().when(picked, (el) => el.bg(t.selected)).when(!picked, (el) => el.hover((s) => s.bg(t.hover)))
         .on_click((e, cx) => { if (this.cardClick(task, e, cx)) return; if (!this.dialogJustClosed()) { this.tipClicked(`row-title-${task.id}`, cx); this.openTask(task); } })
         .child(h_flex().gap(10).items_center()
           .when(Boolean(mark), (el) => el.child(mark))
           .child(this.idSlot(task, t, div().flex_none().text_size(11.5).text_color(t.dim)))
           .child(this.tip(div().id(`row-title-${task.id}`).flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground), `row-title-${task.id}`, task.title).child(task.title))
           .when(Boolean(hub), (el) => el.child(hub))
-          .when(Boolean(pull), (el) => el.child(pull)))
+          .when(Boolean(pull), (el) => el.child(pull))
+          .child(this.moreButton(task, t)))
         .when(Boolean(area), (el) => el.child(h_flex().justify_end().child(area))), 14, 10);
     }
     // The tick sits in the row's left gutter (8 + 16 + the gap's 12 = the 36 a row's id always started at).
-    return under(this.litRing(h_flex().id(`row-${task.id}`), task, t).h(40).flex_none().pl(8).pr(12).gap(12).items_center()
+    return under(this.menuHost(this.litRing(h_flex().id(`row-${task.id}`), task, t), task).h(40).flex_none().pl(8).pr(12).gap(12).items_center()
       .when(this.narrow(LIST_MIN + 40), (el) => el.min_w(LIST_MIN))
       .cursor_pointer().when(picked, (el) => el.bg(t.selected)).when(!picked, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click((e, cx) => { if (this.cardClick(task, e, cx)) return; if (!this.dialogJustClosed()) { this.tipClicked(`row-title-${task.id}`, cx); this.openTask(task); } })
@@ -1396,7 +1433,7 @@ export default class Board extends View {
       .child(h_flex().w(120).flex_none().gap(6).items_center().text_size(11).text_color(t.dim)
         .when(Boolean(task.folder), (el) => el.child(div().min_w(0).px(6).rounded(4).bg(t.raised).truncate().tooltip(task.folder).child(base(task.folder))))
         .when(Boolean(task.branch), (el) => el.child(svg("mods/workspace-chrome/git-branch.svg").size(11).flex_none())))
-      .child(h_flex().w(210).flex_none().justify_end().child(this.agentArea(task, last, b, t, ag, tm, true) ?? div())), 112, 12 + 52 + 12 + 120 + 12 + 210 + 12);
+      .child(h_flex().w(210).flex_none().gap(6).items_center().justify_end().child(this.agentArea(task, last, b, t, ag, tm, true) ?? div()).child(this.moreButton(task, t))), 112, 12 + 52 + 12 + 120 + 12 + 210 + 12);
   }
 
   // A tooltip on something that opens a dialog goes once it's clicked with the pointer on it
@@ -1508,8 +1545,11 @@ export default class Board extends View {
         .child(div().when(!inline, (el) => el.flex_1()).min_w(0).truncate().child(`${a.name} · ${a.status ? STATUS_WORD[a.status] ?? a.status : "running"}`))
         .child(small(`go-${task.id}`, "Go to", () => run("agent.focus", { terminal: task.terminal }), "Show this task's agent"));
     }
+    // What its column offers (cardmenufacts.js): in Review and Done no Start and no "Agent ended" (its agent
+    // finished and handed it over); the rest is in the card's ⋯ menu.
+    const acts = this.actionsOf(task, b, ag, tm);
     // A list row has room for the buttons only: "Agent ended" goes into Start's tooltip there.
-    const ended = a && !a.live;
+    const ended = acts.ended;
     // A parent with slices on the board: its work is its slices. Build N slices… where Start would be,
     // counting what the start dialog will build (buildfacts.js); nothing when none is left to build. In the last
     // column too (boardplan.js offersBuild, Specs' rule as well): a slice added since shows Build, and Start
@@ -1528,13 +1568,33 @@ export default class Board extends View {
         .when(ended && !inline, (el) => el.child(div().w_full().text_size(11.5).text_color(t.dim).child("Agent ended")))
         .child(small(`build-${task.id}`, plan.label, () => this.openBuild(task), `${ended && inline ? "Its agent ended. " : ""}Pick who builds, see the order, then start one agent for them all.`));
     }
-    if (last) return null;
+    if (last || !acts.buttons.length) return null;
     const where = task.treeThere ? `in its worktree${task.branch ? ` (${task.branch})` : ""}` : `in ${task.folder || "the workspace root"}`;
+    const has = (id) => acts.buttons.includes(id);
     return h_flex().gap(6).items_center().when(!inline, (el) => el.flex_wrap()).when(inline, (el) => el.justify_end())
       .when(ended && !inline, (el) => el.child(div().w_full().text_size(11.5).text_color(t.dim).child("Agent ended")))
-      .child(small(`start-${task.id}`, "Start", (cx, shift) => this.start(task, false, cx, null, shift), `${ended && inline ? "Its agent ended. " : ""}Run ${task.agent || b.agent} on it ${where}. Shift-click starts it and stays on the board.`))
-      .child(small(`wt-${task.id}`, !inline && this.colWidth >= WIDE_COLUMN ? "Start in worktree" : "Worktree", (cx, shift) => this.start(task, true, cx, null, shift), "Run it on a new branch in its own worktree"))
-      .child(small(`sw-${task.id}`, "Start with…", () => this.openStartWith(task), "Pick the agent, the folder and the first message, then start it"));
+      .when(has("continue"), (el) => el.child(small(`start-${task.id}`, "Continue", (cx, shift) => this.start(task, false, cx, null, shift), `${inline ? "Its agent ended. " : ""}Run ${task.agent || b.agent} on it again ${where}. Shift-click starts it and stays on the board.`)))
+      .when(has("start"), (el) => el.child(small(`start-${task.id}`, "Start", (cx, shift) => this.start(task, false, cx, null, shift), `${ended && inline ? "Its agent ended. " : ""}Run ${task.agent || b.agent} on it ${where}. Shift-click starts it and stays on the board.`)))
+      .when(has("worktree"), (el) => el.child(small(`wt-${task.id}`, !inline && this.colWidth >= WIDE_COLUMN ? "Start in worktree" : "Worktree", (cx, shift) => this.start(task, true, cx, null, shift), "Run it on a new branch in its own worktree")));
+  }
+
+  // A card's or a row's ⋯: drawn while the pointer is on it (a slot of its size otherwise, so nothing moves),
+  // opening the card's menu under it (openCardMenu); the right-click on the card opens the same menu at the pointer.
+  moreButton(task, t) {
+    const id = `more-${task.id}`;
+    if (this.hoverCard !== task.file) return div().size(18).flex_none();
+    return this.tip(div().id(id).size(18).flex_none().flex().items_center().justify_center().rounded(4).text_color(t.dim).cursor_pointer()
+      .hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.moreBounds = e.bounds ?? null; })
+      .on_click((_e, cx) => { cx.stop_propagation(); this.tipClicked(id, cx); this.openCardMenu(task, menuAt(this.moreBounds)); this.moreBounds = null; }), id, "More")
+      .child(svg("mods/ws-board/dots.svg").size(13));
+  }
+
+  // The pointer on a card or row (its ⋯ shows), and its right-click (the card's menu at the pointer).
+  menuHost(el, task) {
+    return el
+      .on_hover((on, cx) => { const was = this.hoverCard; if (on) this.hoverCard = task.file; else if (this.hoverCard === task.file) this.hoverCard = null; if (was !== this.hoverCard) cx.notify(); })
+      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.openCardMenu(task); });
   }
 
   // The task's pull request, as the switcher reads it from GitHub (shared
@@ -1571,7 +1631,10 @@ export default class Board extends View {
         openLink(pr.url);
       });
     const number = () => div().flex_none().text_color(t.muted).child(`#${pr.number}`);
-    const status = pr.label ? div().text_color(t[pr.tone] ?? t.muted).child(pr.label) : null;
+    // Marked ready and not read again yet: "Ready" in `muted` (markfacts.js: the note goes with the next read of it,
+    // or after 3 minutes); a draft whose label says something else ("Checks failing") ends in "· draft".
+    const readied = markOf(shared(MARK_KEY), pr, Date.now()) === "ready";
+    const status = pr.label ? div().text_color(readied ? t.muted : t[pr.tone] ?? t.muted).child(pillLabel(pr, readied ? "ready" : null)) : null;
     const chip = (kids) => opens(h_flex().id(`pr-${task.id}${sfx}`).h(20).px(6).gap(5).items_center().rounded(5).bg(t.raised)
       .text_size(11).text_color(t.muted).hover((s) => s.bg(t.hover))
       .child(svg("mods/ws-board/pr.svg").size(11).flex_none())
@@ -1581,6 +1644,85 @@ export default class Board extends View {
     return h_flex().h(20).min_w(0).flex_wrap().items_start().overflow_hidden().gap(6)
       .child(chip([status.min_w(0).truncate()]).min_w(0).max_w_full())
       .child(opens(h_flex().id(`pr-number-${task.id}${sfx}`).flex_none().h(20).items_center().text_size(11).child(number())));
+  }
+
+  // Mark ready, one per open draft pull request of the card (a spec card's rows may name several repos: then each
+  // names its number), on the card, its list row and in the task dialog, drawn as the button beside it there (`look`).
+  // Only on a click: `gh pr ready <url>` (a link needs no folder); "Marking…" and off meanwhile, as wide from the
+  // start; a failure is a toast with gh's words. A press within 500 ms of any mark starting or ending doesn't count
+  // (a button changed its words, went, or slid into its place). Ids by number, so none takes over another's.
+  markButtons(task, t, look) {
+    const list = cardPrs(shared("workspaces.prs"), task.file);
+    const marks = shared(MARK_KEY), now = Date.now();
+    const drafts = list.filter((pr) => isDraftPr(pr) && markOf(marks, pr, now) !== "ready" && /^https:\/\/github\.com\//.test(String(pr.url ?? "")));
+    const many = list.length > 1;
+    return drafts.map((pr) => {
+      const busy = markOf(marks, pr, now) === "marking";
+      const id = `${look === "dialog" ? "task" : `card-${task.id}`}-mark-${pr.number}`;
+      const text = markText(busy, many, pr.number);
+      return h_flex().id(id).h(24).px(8).flex_none().items_center().justify_center().rounded(6).border_1().border_color(t.input)
+        .text_size(11.5).text_color(look === "dialog" ? t.foreground : t.muted).tooltip(MARK_TIP)
+        .when(busy, (el) => el.opacity(0.45))
+        .when(!busy, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)))
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => {
+          cx.stop_propagation();
+          if (look === "dialog") this.disarm(cx);
+          else if (this.dialogJustClosed()) return;
+          if (busy) return;
+          if (look === "dialog") this.askMark(pr, cx); else this.markReady(pr, cx);
+        })
+        .child(v_flex().items_center().child(div().child(text))
+          .children(markWidths(many, pr.number).filter((w) => w !== text).map((w) => div().h(0).overflow_hidden().invisible().child(w))));
+    });
+  }
+  // The task dialog's Mark ready: asks the board copy that opened it (props owner), whose beat runs gh (markAsked),
+  // since a dialog's tasks end when it closes and the answer, a toast included, would be lost. Nobody takes it within
+  // ASK_KEEP (that board was closed meanwhile): the dialog, while still open, says so in a toast and the button comes back.
+  askMark(pr, cx) {
+    const now = Date.now(), marks = shared(MARK_KEY) ?? {}, owner = props()?.owner;
+    if (!pressOk(lastAt(marks), now) || markOf(marks, pr, now) === "marking") return;
+    if (!owner) return this.markReady(pr, cx); // an older board copy opened it: run here (closing drops the answer)
+    this.putMark(pr.url, { state: "ask", at: now, owner, number: pr.number });
+    cx.notify();
+    cx.timer.after(ASK_KEEP, (cx) => {
+      if (!askLeft(shared(MARK_KEY), pr.url, now)) return;
+      this.putMark(pr.url, { state: "failed", at: Date.now() });
+      notify({ title: `Couldn't mark #${pr.number} ready`, body: "The board that opened this card is closed. Mark it ready from the card on the board.", level: "error" });
+      cx.notify();
+    });
+  }
+  // The board copy's beat: runs the asks its dialogs made.
+  markAsked(cx) {
+    for (const a of asksFor(shared(MARK_KEY), this.copyId, Date.now())) this.markReady(a, cx, true);
+  }
+  // The marks with this one written (and the ones that no longer count taken out): every board copy redraws.
+  putMark(url, m) {
+    const all = shared(MARK_KEY) ?? {};
+    const prs = new Map(Object.values(shared("workspaces.prs") ?? {}).filter((e) => e?.url).map((e) => [e.url, e]));
+    setShared(MARK_KEY, { ...(pruned(all, prs, Date.now()) ?? all), [url]: m });
+  }
+  // Runs `gh pr ready <url>` in this copy (a card's button, or a dialog's ask: `asked`, already pressed there), then
+  // writes "ready" (with the entry it compares) or "failed" and the toast.
+  markReady(pr, cx, asked = false) {
+    const now = Date.now();
+    const marks = shared(MARK_KEY) ?? {};
+    if (!asked && (!pressOk(lastAt(marks), now) || markOf(marks, pr, now) === "marking")) return;
+    this.putMark(pr.url, { state: "marking", at: now });
+    cx.notify();
+    cx.spawn(async (cx) => {
+      let r;
+      try { r = await exec("gh", ["pr", "ready", pr.url], { timeout: 30000 }); }
+      catch (x) { r = { code: 1, stdout: "", stderr: /start|not found|ENOENT/i.test(message(x)) ? "gh isn't installed" : message(x) }; }
+      // The note compares the entry as it is now: the switcher's next read of it ends the note.
+      const entry = Object.values(shared("workspaces.prs") ?? {}).find((e) => e?.url === pr.url);
+      if (r.code === 0) this.putMark(pr.url, { state: "ready", at: Date.now(), seen: sigOf(entry ?? pr) });
+      else {
+        this.putMark(pr.url, { state: "failed", at: Date.now() }); // not a mark: only the 500 ms wait for the button coming back
+        notify({ title: `Couldn't mark #${pr.number} ready`, body: ghError(r.stderr || r.stdout), level: "error" });
+      }
+      cx.notify();
+    });
   }
 
   // The id's slot on a card or a list row: its id, or for a GROUP card (no ticket id) the GROUP badge, drawn as the
@@ -1607,7 +1749,7 @@ export default class Board extends View {
     // Open on board: the card's border lit in the accent for a moment (2px inset, as a selected card's, without its fill).
     const lit = !picked && Boolean(this.revealed?.lit) && revealLit(this.revealed, task.id);
 
-    return v_flex().id(`card-${task.id}`).flex_none().gap(7).rounded(8)
+    return this.menuHost(v_flex().id(`card-${task.id}`), task).flex_none().gap(7).rounded(8)
       .when(picked, (el) => el.p(9).border_2().border_color(t.accent).bg(t.selected))
       .when(lit, (el) => el.p(9).border_2().border_color(t.accent).bg(t.background))
       .when(!picked && !lit, (el) => el.p(10).border_1().bg(t.background).border_color(flash ? t.working : t.border).hover((s) => s.border_color(flash ? t.working : t.input)))
@@ -1622,12 +1764,14 @@ export default class Board extends View {
         .when(Boolean(task.agent), (el) => el.child(div().flex_none().child(task.agent)))
         .child(div().flex_1())
         .when(Boolean(pr), (el) => el.child(div().flex_none().text_color(prColor).child(pr)))
-        .when(Boolean(mark), (el) => el.child(mark)))
+        .when(Boolean(mark), (el) => el.child(mark))
+        .child(this.moreButton(task, t)))
       .child(v_flex().gap(2).child(div().text_size(13).text_color(t.foreground).child(task.title))
         .when(Boolean(sliceOf), (el) => el.child(div().id(`partof-${task.id}`).text_size(11.5).text_color(t.dim).tooltip(sliceOfTip(this.slices, task) ?? sliceOf).child(sliceOf))))
       .when(Boolean(kids), (el) => el.child(this.sliceFold(task, kids, b, t, ag, tm)))
       .when(Boolean(hub), (el) => el.child(h_flex().min_w(0).child(hub.max_w_full())))
-      .when(Boolean(pull), (el) => el.child(pull))
+      .when(Boolean(pull), (el) => { const marks = this.markButtons(task, t, "card");
+        return el.child(marks.length ? h_flex().gap(6).flex_wrap().items_center().min_w(0).child(pull).children(marks) : pull); })
       .when(Boolean(foot), (el) => el.child(foot));
   }
 
@@ -2232,6 +2376,7 @@ export default class Board extends View {
     const p = props();
     if (p.dialog === "start") return this.initStartWith(cx);
     if (p.dialog === "build") return this.initBuild(cx);
+    if (p.dialog === "menu") { this.handle = cx.focus_handle(); this.handle.focus(); this.at = 0; return; }
     const task = p.task;
     const def = defOf(p.workspace);
     const b = boardOf(def);
@@ -2415,6 +2560,7 @@ export default class Board extends View {
     const p = props();
     if (p.dialog === "start") return this.startDialog(t);
     if (p.dialog === "build") return this.buildDialog(t);
+    if (p.dialog === "menu") return this.cardMenu(t);
     const def = defOf(p.workspace);
     const close = () => closeOverlay(p.overlay);
     if (!def) return this.goneDialog(t, "task-close");
@@ -2462,7 +2608,8 @@ export default class Board extends View {
         .tooltip(`${tilde(expand(tree))}${task.branch ? `, on ${task.branch}` : ""}`)
         .child(svg("mods/workspace-chrome/git-branch.svg").size(11).flex_none())
         .child(String(tilde(expand(tree))).replace(/^~\/\.herdr\/worktrees\//, ""))))
-      .when(Boolean(pull), (el) => el.child(pull)) : null;
+      .when(Boolean(pull), (el) => el.child(pull))
+      .children(task ? this.markButtons(task, t, "dialog") : []) : null;
     const question = () => [
       pair("task-delete-cancel", (cx) => { this.confirming = false; cx.notify(); },
         h_flex().flex_none().px(14).border_color(t.input).bg(t.raised).text_color(t.foreground).child("Cancel")),
@@ -2524,6 +2671,38 @@ export default class Board extends View {
         // Like Esc and the ×: nothing while it saves or deletes (it closes by itself when done).
         .child(button("task-cancel", "Cancel", "plain", () => { if (!this.busy) close(); }))
         .child(button("task-save", task ? "Save" : "Add task", "primary", (_e, cx) => this.save(cx)))));
+  }
+
+  // --- A card's menu (props { dialog: "menu", workspace, owner, task: { file, id, title }, menu }) ---
+  // The Agents list's ⋯ menu copied: ↑ ↓ and the pointer light one row, Enter or a click picks it; Esc closes it
+  // (Herdr's, for a popup). A pick goes to the board copy that opened it (MENU_ASK, menuAsked) and the menu closes.
+
+  cardMenu(t) {
+    const p = props();
+    const items = p.menu ?? [];
+    const pick = (it) => {
+      if (!it) return;
+      const [act, column] = it.id.startsWith("move:") ? ["move", it.column] : [it.id, null];
+      setShared(MENU_ASK, { owner: p.owner, file: p.task?.file, act, column, at: Date.now() });
+      closeOverlay(p.overlay);
+    };
+    return v_flex().id("card-menu").track_focus(this.handle).w_full().min_h(0).p(5).bg(t.popover).text_size(12.8)
+      .on_key_down((e, cx) => {
+        if (!items.length) return;
+        if (e.key === "down") this.at = (this.at + 1) % items.length;
+        else if (e.key === "up") this.at = (this.at + items.length - 1) % items.length;
+        else if (e.key === "enter") return pick(items[this.at]);
+        else return;
+        cx.notify();
+      })
+      .child(div().px(8).pt(4).pb(6).text_size(11).text_color(t.dim).truncate().child(`${p.task?.id ?? ""} · ${p.task?.title ?? ""}`))
+      .children(items.map((it, i) => v_flex()
+        .when(Boolean(it.sep), (el) => el.child(div().mx(7).my(4).h(1).bg(t.border)))
+        .child(h_flex().id(`cm-${i}`).h(31).px(8).rounded(7).items_center().text_color(t.foreground).cursor_pointer()
+          .when(i === this.at, (el) => el.bg(t.selected))
+          .on_mouse_move((_e, cx) => { if (this.at !== i) { this.at = i; cx.notify(); } })
+          .on_click(() => pick(it))
+          .child(div().flex_1().min_w(0).truncate().child(it.label)))));
   }
 
   // --- Start with… (props { dialog: "start", workspace, task, owner }) ---

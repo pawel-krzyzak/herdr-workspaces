@@ -24,8 +24,9 @@ publish=${2:-}
 echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "release: $v isn't x.y.z" >&2; exit 1; }
 git rev-parse -q --verify "refs/tags/v$v" >/dev/null && { echo "release: v$v is already tagged" >&2; exit 1; }
 [ -z "$(git status --porcelain)" ] || { echo "release: commit or stash your changes first" >&2; exit 1; }
-# The drawings agree on the sidebar, the switcher, spaces, the footer and the bell.
-sh scripts/check-drawings.sh >/dev/null
+# The package's checks (scripts/check.sh: the copies, the installers, the lists, the drawings agreeing on the
+# sidebar, the switcher, spaces, the footer and the bell, …).
+out=$(sh scripts/check.sh 2>&1) || { printf '%s\n' "$out" >&2; echo "release: scripts/check.sh failed: fix what it says first" >&2; exit 1; }
 # A drawing changed since the last release but its picture didn't: render it first. The same list as render-preview.sh.
 last=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
 for pair in mods/ws-switcher/preview.svg:preview.png mods/ws-board/preview.svg:previews/board.png \
@@ -34,7 +35,8 @@ for pair in mods/ws-switcher/preview.svg:preview.png mods/ws-board/preview.svg:p
             mods/ws-notes/preview.svg:previews/notes.png \
             mods/ws-automations/preview.svg:previews/automations.png mods/ws-agents/preview.svg:previews/agent-menu.png \
             mods/ws-settings/preview.svg:previews/settings.png mods/ws-tabs/preview.svg:previews/views.png \
-            mods/ws-notifications/preview.svg:previews/notifications.png mods/ws-vault/preview.svg:previews/vault.png \
+            mods/ws-notifications/preview.svg:previews/notifications.png mods/ws-inbox/preview.svg:previews/inbox.png \
+            mods/ws-vault/preview.svg:previews/vault.png \
             mods/ws-specs/preview.svg:previews/specs.png mods/ws-files/preview-floating.svg:previews/floating.png \
             mods/ws-conversation/preview.svg:previews/conversation.png; do
   svg=${pair%%:*} png=${pair#*:}

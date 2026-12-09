@@ -19,6 +19,18 @@
       "words": "workspace gear settings instructions brief folders rename delete move"
     },
     {
+      "title": "Previous workspace",
+      "command": "ws-tabs.workspace-prev",
+      "group": "Workspaces",
+      "words": "workspace back last recent switch toggle"
+    },
+    {
+      "title": "Next active workspace",
+      "command": "ws-tabs.workspace-next-active",
+      "group": "Workspaces",
+      "words": "workspace agent working blocked done busy cycle switch"
+    },
+    {
       "title": "New scratch space…",
       "command": "ws-tabs.scratch-new",
       "group": "Workspaces",
@@ -53,6 +65,12 @@
       "command": "ws-tabs.view/specs",
       "group": "Workspaces",
       "words": "view specs decisions adr architecture"
+    },
+    {
+      "title": "Show Needs you",
+      "command": "ws-tabs.inbox",
+      "group": "Workspaces",
+      "words": "inbox needs you waiting blocked review to try notifications"
     },
     {
       "title": "Show Changes",
