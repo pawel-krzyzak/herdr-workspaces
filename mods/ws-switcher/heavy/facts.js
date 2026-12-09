@@ -150,8 +150,8 @@ export function slotLabel(name, cwd, home) {
 // The status line's words for a mode: what agents may do.
 export function modeRules(mode, p) {
   return mode === "light"
-    ? `light: other work on this computer comes first — at most ${p.slots} heavy command at a time, 1 helper agent, builds -j2, tests --maxWorkers=2`
-    : `full: up to ${p.slots} heavy commands at a time, up to 2 helper agents`;
+    ? `light: other work on this computer comes first — at most ${p.slots} heavy command at a time, builds -j2, tests --maxWorkers=2`
+    : `full: up to ${p.slots} heavy commands at a time`;
 }
 
 // ---- the queue's registry (~/.herdr/heavy/queue/<pid>.json) ----------------------------------
