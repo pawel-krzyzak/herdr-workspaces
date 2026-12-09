@@ -26,7 +26,7 @@
 // Also: History's own right-click Wipe hands an Antigravity conversation that's open in no
 // terminal to the Wipe dialog here (props wipe with no address: nothing to close first).
 // Also: a right-click on an agent's row (a sub-agent's too, and on the rail) opens its
-// menu: Peek, Send a message, Interrupt, Compact, Fork conversation, Hand off, Rename, Pin, Copy
+// menu: Peek, Conversation (a pane of ws-conversation beside it), Send a message, Interrupt, Compact, Fork conversation, Hand off, Rename, Pin, Copy
 // terminal id, Copy conversation id, Close session, Wipe conversation (menufacts.js says which a
 // row gets), with the Send a message, Hand off and Wipe dialogs (agentMenu(), act(),
 // sendDialog(), handoffDialog(), wipeDialog()). Antigravity's Wipe is experimental, offered while "antigravity-wipe" is
@@ -1009,6 +1009,13 @@ export default class Agents extends View {
       case "peek":
         done();
         return run("terminal.peek", { terminal: f.address });
+      case "conversation": {
+        // ws-conversation beside its terminal; one without a pane on screen gets a tab of its own in its space.
+        done();
+        const conv = { mod: "ws-conversation", props: { terminal: f.address, file: f.file ?? null } };
+        if (f.pane) return run("pane.split", { direction: "right", pane: f.pane, ...conv });
+        return run("tab.new", { name: `Conversation · ${f.name}`, ...(f.space ? { space: f.space } : {}), ...conv });
+      }
       case "send":
         done();
         return openOverlay({ mod: "ws-agents", kind: "dialog", modal: true, width: 460, height: 300, props: { send: f } });

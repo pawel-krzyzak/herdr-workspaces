@@ -231,6 +231,20 @@ the workspace: a tab in the tab bar of each of its spaces.
 - It only reads what the agents already keep; nothing is copied or changed.
   It needs Node 20.6 or newer.
 
+### An agent's conversation, readable
+
+![The Conversation pane](previews/conversation.png)
+
+**Conversation** in an agent's right-click menu (Claude Code) opens a pane
+beside its terminal with the conversation as you'd read it: your messages,
+its replies as Markdown, and each run of tool calls folded into one line
+("3 steps · Bash: npm test") that opens to the calls and their output on a
+click. What hc types into the agent, which Claude Code shows as raw
+`<hc from=…>` tags, is a card: a helper's **Report**, a **Task** with how to
+reply, an agent that **Needs an answer**, one that **Ended**. It follows
+the conversation as the agent works, and starts over after a `/clear`.
+It reads the transcript Claude Code already keeps; nothing is changed.
+
 ### Notes
 
 ![The Notes screen](previews/notes.png)
@@ -650,7 +664,7 @@ that copy.
 Or ask your agent to add this layout (Herdr's own guide, `~/.config/herdr-app/AGENTS.md`,
 says how), or by hand:
 
-1. Copy `layouts/workspaces.json` to `~/.config/herdr-app/layouts/` and the twenty-two
+1. Copy `layouts/workspaces.json` to `~/.config/herdr-app/layouts/` and the twenty-three
    folders in `mods/` to `~/.config/herdr-app/mods/` (rename them if a name is taken).
 2. For agent instructions from the + menu, put the launcher on your `PATH` and
    point Herdr's `~/.config/herdr-app/programs.json` at it. `herdr-ws-run` starts automations from other
@@ -778,7 +792,8 @@ replaced or took out, `skills.sha256` for the skills it copied, and
 the package and, when Herdr is missing, releases.herdr.dev.
 
 **What it touches:** it reads `~/.herdr/workspaces` and the folders of
-each workspace's root. Machine load (`herdr-ws-heavy`, Settings > Agents > Machine load,
+each workspace's root. The Conversation pane reads the resume hook's note for its terminal
+(`~/.herdr/resume/default/<t>.session`) and that Claude Code transcript, and writes nothing. Machine load (`herdr-ws-heavy`, Settings > Agents > Machine load,
 the status bar's Load chip) keeps its mode in `~/.herdr/heavy/mode` and the commands it runs in
 `~/.herdr/heavy/slots/` (and who waits or runs in `~/.herdr/heavy/queue/<pid>.json`, which the sidebar's Load row shows), reads `"machine"` in `~/.herdr/settings.jsonc`, and on Linux with
 systemd runs each heavy command in a `systemd-run --user --scope` with a memory cap; Light mode
@@ -1262,7 +1277,7 @@ mail too, watch the repo on GitHub for releases (Watch → Custom → Releases).
 - **You used the installer:** run the same line again (see Install). It
   replaces what changed and adds what's new.
 - **You copied the files as they are:** copy `layouts/workspaces.json` and the
-  twenty-two folders in `mods/` again, and do what the new versions' notes say
+  twenty-three folders in `mods/` again, and do what the new versions' notes say
   (a new script to link, say). Your workspaces, tasks, presets and automations
   live elsewhere and aren't touched.
 - **You or your agent changed them:** tell your agent "apply what's in this

@@ -166,6 +166,12 @@ cmp -s "$src/mods/ws-agents/menufacts.js" "$src/mods/ws-history/menufacts.js" ||
   exit 1
 }
 
+# The Agents menu's Conversation item draws the Conversation pane's icon.
+cmp -s "$src/mods/ws-agents/conversation.svg" "$src/mods/ws-conversation/conversation.svg" || {
+  echo "mods/ws-agents/conversation.svg and mods/ws-conversation/conversation.svg differ: make them the same first" >&2
+  exit 1
+}
+
 # Push & PR (Changes) and Open PR (Worktrees) show by the same rule.
 cmp -s "$src/mods/ws-changes/prcreatefacts.js" "$src/mods/ws-worktrees/prcreatefacts.js" || {
   echo "mods/ws-changes/prcreatefacts.js and mods/ws-worktrees/prcreatefacts.js differ: make them the same first" >&2
@@ -249,7 +255,7 @@ cmp -s "$src/mods/ws-agents/compacted.svg" "$src/mods/ws-pane/compacted.svg" || 
 mkdir -p "$dst/layouts"
 cp "$src/layouts/workspaces.json" "$dst/layouts/workspaces.json"
 
-for mod in ws-switcher ws-spaces ws-agents ws-board ws-worktrees ws-history ws-notes ws-presets ws-chrome ws-automations ws-tabs ws-pane ws-new-menu ws-toast ws-status ws-settings ws-changes ws-files ws-open ws-notifications ws-vault ws-specs; do
+for mod in ws-switcher ws-spaces ws-agents ws-board ws-worktrees ws-history ws-notes ws-presets ws-chrome ws-automations ws-tabs ws-pane ws-new-menu ws-toast ws-status ws-settings ws-changes ws-files ws-open ws-notifications ws-vault ws-specs ws-conversation; do
   rm -rf "$dst/mods/$mod"
   mkdir -p "$dst/mods/$mod"
   (cd "$src/mods/$mod" && find . -type f ! -name jsconfig.json ! -name gpui-kit.d.ts ! -name '.*' ! -name '*.error') |

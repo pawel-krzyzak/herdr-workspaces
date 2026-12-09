@@ -40,6 +40,8 @@ export function menuItems(a) {
   const groups = [
     [
       !a.focused && { id: "peek", label: "Peek", icon: "mods/ws-agents/eye.svg" },
+      // Its conversation, readable, in a pane beside it (ws-conversation): Claude's transcript, on this computer.
+      a.kind === "claude" && !a.remote && { id: "conversation", label: "Conversation", icon: "mods/ws-agents/conversation.svg" },
       a.status !== "blocked" && { id: "send", label: "Send a message…", icon: "mods/ws-agents/message.svg" },
       a.status === "working" && { id: "interrupt", label: "Interrupt", icon: "mods/ws-agents/stop.svg" },
       COMPACTS.has(a.kind) && resting && { id: "compact", label: "Compact", icon: "mods/ws-agents/compacted.svg" },
